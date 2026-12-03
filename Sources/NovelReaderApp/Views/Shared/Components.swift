@@ -1,4 +1,5 @@
 import SwiftUI
+import ImageIO
 #if os(macOS)
 import AppKit
 #else
@@ -8,14 +9,14 @@ import UIKit
 // MARK: - Theme
 
 enum AppTheme {
-    static let background    = Color(hex: "#EDEAE3")   // warm parchment
-    static let surface       = Color(hex: "#F7F4F0")   // warm near-white
-    static let elevatedSurface = Color(hex: "#FDFCFA")
-    static let ink           = Color(hex: "#1A1714")   // warm near-black
-    static let mutedInk      = Color(hex: "#9A9690")   // warm stone
-    static let hairline      = Color.black.opacity(0.045)
-    static let accent        = Color(hex: "#4E6480")   // steel slate — calm, not iOS blue
-    static let success       = Color(hex: "#3D8C6A")
+    static let background    = Color(hex: "#FAFAFA")
+    static let surface       = Color(hex: "#F0F0F0")
+    static let elevatedSurface = Color.white
+    static let ink           = Color(hex: "#191919")
+    static let mutedInk      = Color(hex: "#696969")
+    static let hairline      = Color.black.opacity(0.10)
+    static let accent        = Color(hex: "#242424")
+    static let success       = Color(hex: "#555555")
     static let destructive   = Color(hex: "#C0392B")
 }
 
@@ -43,7 +44,7 @@ struct PageHeader: View {
                 Text(title)
                     .font(.system(size: 28, weight: .regular, design: .default))
                     .foregroundStyle(AppTheme.ink)
-                    .kerning(-0.3)
+                    .kerning(0)
                 if let subtitle {
                     Text(subtitle)
                         .font(.subheadline)
@@ -57,7 +58,7 @@ struct PageHeader: View {
                     Image(systemName: trailingSystemImage)
                         .font(.system(size: 15, weight: .medium))
                         .foregroundStyle(AppTheme.mutedInk)
-                        .frame(width: 36, height: 36)
+                        .frame(width: 44, height: 44)
                         .background(AppTheme.surface, in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -75,8 +76,7 @@ struct PremiumCard<Content: View>: View {
     var body: some View {
         content
             .padding(16)
-            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .shadow(color: .black.opacity(0.025), radius: 12, x: 0, y: 4)
+            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -131,7 +131,7 @@ struct PremiumSectionLabel: View {
     var body: some View {
         Text(title.uppercased())
             .font(.caption.weight(.semibold))
-            .kerning(0.8)
+            .kerning(0)
             .foregroundStyle(AppTheme.mutedInk)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 2)
@@ -161,8 +161,8 @@ struct PremiumSearchField: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 40)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(height: 44)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .shadow(color: .black.opacity(0.02), radius: 4, y: 1)
     }
 }
@@ -236,8 +236,9 @@ struct FormatBadge: View {
 
     private var color: Color {
         switch format {
-        case .txt:  .green
-        case .epub: .indigo
+        case .txt:  AppTheme.mutedInk
+        case .epub: AppTheme.ink
+        case .pdf: .red
         case .web:  AppTheme.accent
         }
     }
@@ -347,44 +348,48 @@ struct ProgressPill: View {
 
 struct BookCoverView: View {
     var book: Book
+    @State private var loadedCover: (url: URL, image: PlatformImage)?
+    private let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
 
     var body: some View {
-        ZStack {
-            if let url = book.coverImageURL, url.isFileURL,
-               let img = PlatformImage(contentsOfFile: url.path) {
-                CoverImage(image: img)
-            } else if let url = book.coverImageURL,
-                      url.scheme == "http" || url.scheme == "https" {
-                RemoteCoverImage(url: url) { generatedCover }
-            } else {
-                generatedCover
+        GeometryReader { geometry in
+            ZStack {
+                if let loadedCover, loadedCover.url == book.resolvedCoverImageURL {
+                    CoverImage(image: loadedCover.image)
+                } else {
+                    generatedCover
+                }
             }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipShape(shape)
+            .overlay { shape.strokeBorder(.black.opacity(0.08), lineWidth: 0.5) }
+            .background { shape.fill(Color(hex: "#EAE7E0")).offset(x: 2, y: 1) }
         }
-        .aspectRatio(0.68, contentMode: .fit)
-        .shadow(color: .black.opacity(0.14), radius: 8, y: 4)
+        .task(id: book.resolvedCoverImageURL) {
+            guard let url = book.resolvedCoverImageURL else { loadedCover = nil; return }
+            let image = await BookCoverImageCache.shared.image(for: url)
+            guard !Task.isCancelled else { return }
+            loadedCover = image.map { (url, $0) }
+        }
+        .aspectRatio(2.0 / 3.0, contentMode: .fit)
     }
 
     private var generatedCover: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(LinearGradient(
-                    colors: [Color(red: 0.20, green: 0.24, blue: 0.28),
-                             Color(red: 0.50, green: 0.38, blue: 0.26)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                ))
-            VStack(spacing: 8) {
-                Image(systemName: book.coverSymbol)
-                    .font(.system(size: 24, weight: .regular))
-                Text(book.title)
-                    .font(.caption.weight(.medium))
-                    .multilineTextAlignment(.center)
-                    .lineLimit(3)
-                    .minimumScaleFactor(0.75)
-            }
-            .foregroundStyle(.white.opacity(0.92))
-            .padding(10)
+        let dark = book.title.utf8.reduce(UInt64(14695981039346656037)) { ($0 ^ UInt64($1)) &* 1099511628211 } % 2 == 0
+        return GeometryReader { proxy in
+            let w = proxy.size.width
+            ZStack {
+                Color(hex: dark ? "#2C2E33" : "#ECE8DF")
+                Rectangle().strokeBorder((dark ? Color.white : .black).opacity(dark ? 0.14 : 0.12), lineWidth: 0.5)
+                    .padding(max(2, w * 0.06))
+                Text(book.title).font(.system(size: max(9, min(24, w * 0.17)), weight: .semibold, design: .serif))
+                    .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.7)
+                    .padding(.horizontal, w * 0.10).padding(.vertical, w * 0.26)
+                Text(book.author).font(.caption2).lineLimit(1).minimumScaleFactor(0.65)
+                    .padding(.horizontal, w * 0.1).padding(.bottom, w * 0.13)
+                    .frame(maxHeight: .infinity, alignment: .bottom)
+            }.foregroundStyle(Color(hex: dark ? "#F2F0EB" : "#191919"))
         }
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }
 
@@ -401,38 +406,59 @@ private struct CoverImage: View {
     var body: some View {
         #if os(macOS)
         Image(nsImage: image).resizable().scaledToFill()
-            .clipShape(RoundedRectangle(cornerRadius: 8))
         #else
         Image(uiImage: image).resizable().scaledToFill()
-            .clipShape(RoundedRectangle(cornerRadius: 8))
         #endif
     }
 }
 
-private struct RemoteCoverImage<Placeholder: View>: View {
-    var url: URL
-    var placeholder: Placeholder
-    init(url: URL, @ViewBuilder placeholder: () -> Placeholder) {
-        self.url = url; self.placeholder = placeholder()
+@MainActor
+final class BookCoverImageCache {
+    static let shared = BookCoverImageCache()
+    private let images = NSCache<NSString, PlatformImage>()
+    private var pending = [URL: Task<PlatformImage?, Never>]()
+
+    private init() {
+        images.totalCostLimit = 48 * 1024 * 1024
     }
-    var body: some View {
-        AsyncImage(url: url) { phase in
-            switch phase {
-            case .success(let image):
-                image.resizable().scaledToFill()
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            case .failure:
-                placeholder
-            case .empty:
-                ZStack {
-                    placeholder
-                    ProgressView().controlSize(.small)
-                        .padding(6).background(.thinMaterial, in: Circle())
-                }
-            @unknown default:
-                placeholder
-            }
+
+    func image(for url: URL) async -> PlatformImage? {
+        let key = url.absoluteString as NSString
+        if let cached = images.object(forKey: key) { return cached }
+        if let running = pending[url] { return await running.value }
+        let task = Task { () -> PlatformImage? in
+            defer { pending[url] = nil }
+            let decoded = await Task.detached(priority: .utility) { await Self.thumbnail(for: url) }.value
+            guard let decoded else { return nil }
+            #if os(macOS)
+            let image = NSImage(cgImage: decoded, size: .zero)
+            #else
+            let image = UIImage(cgImage: decoded)
+            #endif
+            images.setObject(image, forKey: key, cost: decoded.bytesPerRow * decoded.height)
+            return image
         }
+        pending[url] = task
+        return await task.value
+    }
+
+    nonisolated private static func thumbnail(for url: URL) async -> CGImage? {
+        let source: CGImageSource?
+        if url.isFileURL {
+            source = CGImageSourceCreateWithURL(url as CFURL, nil)
+        } else {
+            guard ["http", "https"].contains(url.scheme),
+                  let (data, response) = try? await URLSession.shared.data(from: url),
+                  let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            source = CGImageSourceCreateWithData(data as CFData, nil)
+        }
+        guard let source else { return nil }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: 1200
+        ] as CFDictionary)
     }
 }
 

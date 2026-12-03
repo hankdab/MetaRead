@@ -1,3 +1,5 @@
+import CoreText
+import PDFKit
 import XCTest
 @testable import NovelReaderApp
 
@@ -364,5 +366,171 @@ final class ParserTests: XCTestCase {
         process.waitUntilExit()
         XCTAssertEqual(process.terminationStatus, 0)
         return epubURL
+    }
+}
+
+final class PDFAndEPUBUpgradeTests: XCTestCase {
+    private func temporaryDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock { try FileManager.default.removeItem(at: url) }
+        return url
+    }
+
+    private func makePDF(pages: Int, withOutline: Bool) throws -> URL {
+        let url = try temporaryDirectory().appending(path: "样书.pdf")
+        var box = CGRect(x: 0, y: 0, width: 200, height: 320)
+        let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        for _ in 0..<pages {
+            context.beginPDFPage(nil)
+            context.fill(CGRect(x: 10, y: 10, width: 30, height: 30))
+            context.endPDFPage()
+        }
+        context.closePDF()
+        if withOutline {
+            let doc = try XCTUnwrap(PDFDocument(url: url))
+            doc.documentAttributes = [PDFDocumentAttribute.titleAttribute: "PDF 样书", PDFDocumentAttribute.authorAttribute: "原作者"]
+            let root = PDFOutline(), first = PDFOutline(), nested = PDFOutline()
+            first.label = "第一部"
+            nested.label = "附录"
+            first.destination = PDFDestination(page: try XCTUnwrap(doc.page(at: 0)), at: .zero)
+            nested.destination = PDFDestination(page: try XCTUnwrap(doc.page(at: pages - 1)), at: .zero)
+            root.insertChild(first, at: 0)
+            first.insertChild(nested, at: 0)
+            doc.outlineRoot = root
+            let output = url.deletingLastPathComponent().appending(path: "outline.pdf")
+            XCTAssertTrue(doc.write(to: output))
+            return output
+        }
+        return url
+    }
+
+    @MainActor
+    func testPDFMetadataNestedOutlineCoverAndOfflineProgress() throws {
+        let url = try makePDF(pages: 4, withOutline: true)
+        var book = try PDFBookParser().parse(url: url, author: "导入", sourceName: "NAS")
+        let cover = try XCTUnwrap(book.coverImageURL)
+        defer { try? FileManager.default.removeItem(at: cover) }
+        XCTAssertNotNil(NSImage(contentsOf: cover))
+        XCTAssertEqual(book.format, .pdf)
+        XCTAssertEqual(book.title, "PDF 样书")
+        XCTAssertEqual(book.author, "原作者")
+        XCTAssertEqual(book.summary, "共 4 页 · PDF 原版阅读")
+        XCTAssertEqual(book.chapters.map(\.remoteIndex), [0, 3])
+        XCTAssertEqual(book.chapters.map(\.title), ["第一部", "附录"])
+        XCTAssertEqual(PDFReaderView.chapterIndex(for: 2, chapters: book.chapters), 0)
+        XCTAssertEqual(PDFReaderView.chapterIndex(for: 3, chapters: book.chapters), 1)
+        book.progress = ReadingProgress(chapterIndex: 0, scrollOffset: 2, percentage: 2.0 / 3)
+        XCTAssertEqual(PDFReaderView.startPage(in: book, requestedChapter: nil, pageCount: 4), 2)
+        XCTAssertEqual(PDFReaderView.startPage(in: book, requestedChapter: 0, pageCount: 4), 0)
+        XCTAssertEqual(PDFReaderView.startPage(in: book, requestedChapter: 1, pageCount: 4), 3)
+        XCTAssertTrue(book.chapters.allSatisfy { $0.localText.isEmpty })
+        XCTAssertTrue(book.isFullyAvailableOffline)
+        book.localURL = nil
+        XCTAssertFalse(book.isFullyAvailableOffline)
+    }
+
+    func testPDFWithoutOutlineUsesTwentyPageRanges() throws {
+        let url = try makePDF(pages: 21, withOutline: false)
+        let book = try PDFBookParser().parse(url: url, author: "本地文件", sourceName: "本地")
+        defer { if let cover = book.coverImageURL { try? FileManager.default.removeItem(at: cover) } }
+        XCTAssertEqual(book.title, "样书")
+        XCTAssertEqual(book.author, "本地文件")
+        XCTAssertEqual(book.chapters.map(\.remoteIndex), [0, 20])
+        XCTAssertEqual(book.chapters.first?.title, "第 1–20 页")
+        try Data().write(to: url)
+        XCTAssertThrowsError(try PDFBookParser().parse(url: url, author: "", sourceName: ""))
+    }
+
+    func testEPUBRelativeNavCoverBreaksAndInlineImageRuns() throws {
+        let root = try temporaryDirectory()
+        let files = root.appending(path: "files")
+        func write(_ name: String, _ data: Data) throws {
+            let url = files.appending(path: name)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url)
+        }
+        try write("META-INF/container.xml", Data(#"<container><rootfile full-path="OPS/book.opf"/></container>"#.utf8))
+        try write("OPS/book.opf", Data("""
+            <package><metadata><meta name="other" content="wrong"/><meta content="front" name="cover"/></metadata>
+            <manifest><item id="c" href="text/Ch%201.xhtml"/>
+            <item id="nav" href="navigation/nav.xhtml" properties="nav"/>
+            <item id="front" href="/OPS/img/front.png" media-type="image/png"/>
+            <item id="wrong" href="img/other.png" media-type="image/png"/></manifest>
+            <spine><itemref idref="c"/></spine></package>
+            """.utf8))
+        try write("OPS/navigation/nav.xhtml", Data(#"<a href="../text/Ch%201.xhtml#p1">插图目录</a>"#.utf8))
+        try write("OPS/TEXT/Ch 1.xhtml", Data("""
+            <html><head><title>隐藏标题</title><style>隐藏样式</style></head><body><p>  第一段&nbsp;  文字<br/>换行</p>
+            <img src="../img/front.png"/><p>第二段</p><svg><image xlink:href="../img/front.png"/></svg>
+            <script>隐藏脚本</script></body></html>
+            """.utf8))
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 40, pixelsHigh: 80,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
+        let pixels = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        try write("OPS/img/front.png", pixels)
+        try write("OPS/img/other.png", Data([0]))
+        let url = root.appending(path: "图文.epub")
+        let zip = Process()
+        zip.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        zip.currentDirectoryURL = files
+        zip.arguments = ["-q", "-r", url.path, "."]
+        try zip.run()
+        zip.waitUntilExit()
+        XCTAssertEqual(zip.terminationStatus, 0)
+        let book = try EPUBBookParser().parse(url: url, author: "", sourceName: "")
+        let cover = try XCTUnwrap(book.coverImageURL)
+        defer { try? FileManager.default.removeItem(at: cover) }
+        XCTAssertEqual(try Data(contentsOf: cover), pixels)
+        let chapter = try XCTUnwrap(book.chapters.first)
+        XCTAssertEqual(chapter.title, "插图目录")
+        XCTAssertTrue(chapter.localText.hasPrefix("第一段 文字\n换行\n\n[[yuanyue-img:"))
+        XCTAssertFalse(chapter.localText.contains("隐藏"))
+        let doc = ReaderTypographyEngine.shared.document(chapter: chapter, theme: .classic, maxImageWidth: 80, pageHeight: 100)
+        XCTAssertFalse(doc.text.string.contains("[[yuanyue-img:"))
+        XCTAssertTrue(doc.text.string.contains("\u{FFFC}\n\n第二段\n\n\u{FFFC}"))
+        var images: [URL] = []
+        doc.text.enumerateAttribute(.yuanYueInlineImageURL, in: NSRange(location: 0, length: doc.text.length)) { url, range, _ in
+            guard let url = url as? URL else { return }
+            images.append(url)
+            let run = doc.text.attributes(at: range.location, effectiveRange: nil)
+            XCTAssertNotNil(run[NSAttributedString.Key(kCTRunDelegateAttributeName as String)])
+            XCTAssertEqual((run[.attachment] as? NSTextAttachment)?.bounds.size, CGSize(width: 35, height: 70))
+        }
+        XCTAssertEqual(images.count, 2)
+        let file = try XCTUnwrap(images.first)
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        XCTAssertEqual(images.last, file)
+        XCTAssertEqual(try Data(contentsOf: file), pixels)
+    }
+}
+
+extension PDFAndEPUBUpgradeTests {
+    @MainActor
+    func testLocalAndNASImportsKeepSameNamedPDFsIndependent() async throws {
+        let local = try makePDF(pages: 2, withOutline: false)
+        let remote = try makePDF(pages: 3, withOutline: false)
+        let database = try temporaryDirectory().appending(path: "library.sqlite")
+        let store = AppStore(loadOnLaunch: false, storageURL: database)
+        store.importLocalFile(local)
+        let first = try XCTUnwrap(store.books.first)
+        let connection = NASConnection(name: "测试 NAS", kind: .webDAV, baseURL: remote.deletingLastPathComponent(),
+                                       username: "", password: "", isEnabled: true)
+        let item = NASItem(name: remote.lastPathComponent, url: remote, isDirectory: false, size: nil, modifiedAt: nil)
+        await store.importNASItem(item, from: connection)
+        try await store.flushSave()
+        let books = try SQLiteLibraryStorage(fileURL: database).load().books
+        defer {
+            for book in books {
+                if let url = book.localURL { try? FileManager.default.removeItem(at: url) }
+                if let url = book.coverImageURL { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+        XCTAssertEqual(books.count, 2)
+        let second = try XCTUnwrap(books.first)
+        XCTAssertEqual(second.sourceName, connection.name)
+        XCTAssertNotEqual(first.localURL, second.localURL)
+        XCTAssertEqual(first.localURL.flatMap(PDFDocument.init(url:))?.pageCount, 2)
+        XCTAssertEqual(second.localURL.flatMap(PDFDocument.init(url:))?.pageCount, 3)
     }
 }

@@ -8,6 +8,12 @@ struct NovelReaderApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .onOpenURL { url in
+                    guard url.isFileURL, ["pdf", "txt", "epub"].contains(url.pathExtension.lowercased()) else { return }
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                    store.importLocalFile(url)
+                }
         }
         #if os(macOS)
         .commands {

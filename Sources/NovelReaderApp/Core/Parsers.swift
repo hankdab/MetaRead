@@ -1,5 +1,7 @@
 import Compression
 import Foundation
+import CryptoKit
+import PDFKit
 
 struct TextDecoder {
     func decode(_ data: Data) -> String? {
@@ -73,15 +75,67 @@ struct PlainTextBookParser {
     }
 }
 
+struct PDFBookParser {
+    func parse(url: URL, author: String, sourceName: String) throws -> Book {
+        guard let document = PDFDocument(url: url), !document.isLocked, document.pageCount > 0,
+              let first = document.page(at: 0) else { throw AppServiceError.invalidResponse }
+        func attribute(_ key: PDFDocumentAttribute, fallback: String) -> String {
+            let value = (document.documentAttributes?[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return value.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+        }
+        var chapters: [Chapter] = []
+        func append(_ title: String, page: Int) {
+            chapters.append(Chapter(index: chapters.count, remoteIndex: page, title: title,
+                                    url: nil, localText: "", isDownloaded: true))
+        }
+        func visitChildren(of node: PDFOutline) {
+            for index in 0..<node.numberOfChildren {
+                guard let child = node.child(at: index) else { continue }
+                if let page = (child.destination ?? (child.action as? PDFActionGoTo)?.destination)?.page {
+                    let index = document.index(for: page)
+                    if index < document.pageCount { append(child.label ?? "第 \(index + 1) 页", page: index) }
+                }
+                visitChildren(of: child)
+            }
+        }
+        if let root = document.outlineRoot { visitChildren(of: root) }
+        if chapters.isEmpty {
+            for start in stride(from: 0, to: document.pageCount, by: 20) {
+                append("第 \(start + 1)–\(min(start + 20, document.pageCount)) 页", page: start)
+            }
+        }
+        let box = first.bounds(for: .cropBox)
+        let rotated = first.rotation % 180 != 0
+        let width = max(1, rotated ? box.height : box.width)
+        let height = max(1, rotated ? box.width : box.height)
+        let scale = min(400 / width, 600 / height)
+        let image = first.thumbnail(of: CGSize(width: width * scale, height: height * scale), for: .cropBox)
+        #if os(macOS)
+        let data = image.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:))?.representation(using: .png, properties: [:])
+        #else
+        let data = image.pngData()
+        #endif
+        guard let data else { throw AppServiceError.invalidResponse }
+        let cover = EPUBCoverCache().directory.appending(path: UUID().uuidString + ".png")
+        try data.write(to: cover, options: .atomic)
+        return Book(title: attribute(.titleAttribute, fallback: url.deletingPathExtension().lastPathComponent),
+                    author: attribute(.authorAttribute, fallback: author), summary: "共 \(document.pageCount) 页 · PDF 原版阅读",
+                    coverSymbol: "doc.richtext", coverImageURL: cover, format: .pdf, sourceName: sourceName,
+                    localURL: url, status: .unread, progress: .init(chapterIndex: 0, scrollOffset: 0, percentage: 0),
+                    chapters: chapters, addedAt: .now, updatedAt: .now)
+    }
+}
+
 struct EPUBBookParser {
     func parse(url: URL, author: String, sourceName: String) throws -> Book {
         let archive = try ZIPArchive(url: url)
         let container = try archive.textFile(named: "META-INF/container.xml")
-        guard let opfPath = container.firstXMLAttribute(tag: "rootfile", attribute: "full-path") else {
+        guard let packageHref = container.firstXMLAttribute(tag: "rootfile", attribute: "full-path") else {
             throw AppServiceError.invalidResponse
         }
+        let opfPath = EPUBPathResolver.resolve(packageHref, relativeTo: "")
         let opf = try archive.textFile(named: opfPath)
-        let basePath = URL(fileURLWithPath: opfPath).deletingLastPathComponent().relativePath
+        let basePath = (opfPath as NSString).deletingLastPathComponent
         let title = opf.firstXMLText(tag: "dc:title")
             ?? opf.firstXMLText(tag: "title")
             ?? url.deletingPathExtension().lastPathComponent
@@ -93,12 +147,14 @@ struct EPUBBookParser {
         let coverImageURL = coverPath.flatMap { try? EPUBCoverCache().storeCover(from: archive, path: $0, bookURL: url) }
         let hasCover = coverImageURL != nil || coverPath != nil
 
+        var media = EPUBMediaCache()
         let chapters = spineIDs.enumerated().compactMap { index, idref -> Chapter? in
             guard let item = manifest[idref] else { return nil }
             let path = EPUBPathResolver.resolve(item.href, relativeTo: basePath)
             guard let html = try? archive.textFile(named: path) else { return nil }
-            let chapterTitle = navTitles[item.href] ?? navTitles[path] ?? html.firstHTMLTitle ?? item.title ?? "第 \(index + 1) 章"
-            let text = html.readableHTMLText
+            let navTitle = navTitles[path] ?? navTitles.first { $0.key.caseInsensitiveCompare(path) == .orderedSame }?.value
+            let chapterTitle = navTitle ?? html.firstHTMLTitle ?? item.title ?? "第 \(index + 1) 章"
+            let text = media.replacingImages(in: html, path: path, archive: archive).readableHTMLText
             return Chapter(index: index, title: chapterTitle, url: nil, localText: text, isDownloaded: true)
         }
 
@@ -181,16 +237,25 @@ private enum EPUBNavigationTitles {
     static func parse(opf: String, manifest: [String: EPUBManifestItem], archive: ZIPArchive, basePath: String) -> [String: String] {
         if let navItem = manifest.values.first(where: { $0.title?.contains("nav") == true || $0.href.lowercased().contains("nav.") }),
            let nav = try? archive.textFile(named: EPUBPathResolver.resolve(navItem.href, relativeTo: basePath)) {
-            let titles = parseNavHTML(nav)
+            let titles = resolved(parseNavHTML(nav), item: navItem, basePath: basePath)
             if !titles.isEmpty { return titles }
         }
 
         if let ncxItem = manifest.values.first(where: { $0.mediaType.contains("ncx") || $0.href.lowercased().hasSuffix(".ncx") }),
            let ncx = try? archive.textFile(named: EPUBPathResolver.resolve(ncxItem.href, relativeTo: basePath)) {
-            return parseNCX(ncx)
+            return resolved(parseNCX(ncx), item: ncxItem, basePath: basePath)
         }
 
         return [:]
+    }
+
+    private static func resolved(_ links: [String: String], item: EPUBManifestItem, basePath: String) -> [String: String] {
+        let path = EPUBPathResolver.resolve(item.href, relativeTo: basePath)
+        var result: [String: String] = [:]
+        for (href, title) in links {
+            result[EPUBPathResolver.resolve(href, relativeTo: (path as NSString).deletingLastPathComponent)] = title
+        }
+        return result
     }
 
     private static func parseNavHTML(_ html: String) -> [String: String] {
@@ -203,7 +268,7 @@ private enum EPUBNavigationTitles {
                   let titleRange = Range(match.range(at: 2), in: html) else {
                 continue
             }
-            let href = String(html[hrefRange]).withoutFragment
+            let href = String(html[hrefRange]).htmlDecoded.withoutFragment
             let title = String(html[titleRange]).strippingTags.trimmingCharacters(in: .whitespacesAndNewlines).htmlDecoded
             if !href.isEmpty && !title.isEmpty {
                 titles[href] = title
@@ -229,7 +294,8 @@ private enum EPUBNavigationTitles {
 
 private enum EPUBCoverDetector {
     static func coverPath(opf: String, manifest: [String: EPUBManifestItem], basePath: String) -> String? {
-        if let coverID = opf.firstXMLAttribute(tag: "meta", attribute: "content"),
+        if let coverID = opf.matches(for: #"(?i)<meta\b[^>]*>"#)
+            .first(where: { $0.xmlAttribute("name")?.lowercased() == "cover" })?.xmlAttribute("content"),
            let item = manifest[coverID],
            item.mediaType.hasPrefix("image/") {
             return EPUBPathResolver.resolve(item.href, relativeTo: basePath)
@@ -261,10 +327,56 @@ private struct EPUBCoverCache {
     }
 }
 
-private enum EPUBPathResolver {
+enum EPUBPathResolver {
     static func resolve(_ href: String, relativeTo basePath: String) -> String {
-        guard !basePath.isEmpty && basePath != "." else { return href }
-        return URL(fileURLWithPath: basePath).appending(path: href).standardized.relativePath
+        let path = href.withoutFragment.removingPercentEncoding ?? href.withoutFragment
+        let combined = path.hasPrefix("/") ? path : basePath + "/" + path
+        var parts: [Substring] = []
+        for part in combined.split(separator: "/") {
+            switch part {
+            case ".": continue
+            case "..": if !parts.isEmpty { parts.removeLast() }
+            default: parts.append(part)
+            }
+        }
+        return parts.joined(separator: "/")
+    }
+}
+
+struct EPUBMediaCache {
+    static var root: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appending(path: "NovelReaderApp/EPUBMedia", directoryHint: .isDirectory)
+    }
+    private var directoryName: String?
+    private var markers: [String: String] = [:]
+    private static let imageTags = try! NSRegularExpression(pattern: #"(?i)<(img|image)\b[^>]*>"#)
+
+    mutating func replacingImages(in html: String, path: String, archive: ZIPArchive) -> String {
+        let result = NSMutableString(string: html)
+        for match in Self.imageTags.matches(in: html, range: NSRange(html.startIndex..., in: html)).reversed() {
+            let tag = (html as NSString).substring(with: match.range)
+            let src = tag.xmlAttribute("src") ?? tag.xmlAttribute("xlink:href") ?? tag.xmlAttribute("href")
+            guard let src else { continue }
+            let member = EPUBPathResolver.resolve(src, relativeTo: (path as NSString).deletingLastPathComponent)
+            if markers[member] == nil, let bytes = try? archive.dataFile(named: member) {
+                if directoryName == nil { directoryName = archive.fingerprint }
+                guard let directoryName else { continue }
+                let directory = Self.root.appending(path: directoryName, directoryHint: .isDirectory)
+                // Hash the member path so different directories can both contain image01.jpg.
+                let key = SHA256.hash(data: Data(member.utf8)).map { String(format: "%02x", $0) }.joined()
+                let ext = (member as NSString).pathExtension
+                let filename = key + (ext.isEmpty ? "" : "." + ext)
+                let destination = directory.appending(path: filename)
+                do {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+                    if !FileManager.default.fileExists(atPath: destination.path) { try bytes.write(to: destination, options: .atomic) }
+                    markers[member] = "\n\n[[yuanyue-img:\(directoryName)/\(filename)]]\n\n"
+                } catch { continue }
+            }
+            if let marker = markers[member] { result.replaceCharacters(in: match.range, with: marker) }
+        }
+        return result as String
     }
 }
 
@@ -277,6 +389,8 @@ struct ZIPArchive {
         entries = try ZIPArchive.readEntries(from: data)
     }
 
+    var fingerprint: String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+
     func textFile(named name: String) throws -> String {
         let fileData = try dataFile(named: name)
         guard let text = TextDecoder().decode(fileData) else {
@@ -287,7 +401,7 @@ struct ZIPArchive {
 
     func dataFile(named name: String) throws -> Data {
         let normalizedName = name.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let entry = entries[normalizedName] else {
+        guard let entry = entries[normalizedName] ?? entries.first(where: { $0.key.caseInsensitiveCompare(normalizedName) == .orderedSame })?.value else {
             throw AppServiceError.invalidResponse
         }
         return try entry.extract(from: data)
@@ -414,7 +528,7 @@ private extension String {
     }
 
     func xmlAttribute(_ name: String) -> String? {
-        firstCapture(pattern: #"\#(name)=["']([^"']+)["']"#)?.htmlDecoded
+        firstCapture(pattern: #"\s\#(name)\s*=\s*["']([^"']+)["']"#)?.htmlDecoded
     }
 
     var firstHTMLTitle: String? {
@@ -424,10 +538,11 @@ private extension String {
     }
 
     var readableHTMLText: String {
-        strippingTags
-            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        strippingTags.htmlDecoded
+            .replacingOccurrences(of: #"[ \t\r\u00A0]+"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: #"(?m)^ +| +$"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"\n{3,}"#, with: "\n\n", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-            .htmlDecoded
     }
 
     var withoutFragment: String {
@@ -435,11 +550,10 @@ private extension String {
     }
 
     var strippingTags: String {
-        replacingOccurrences(of: #"<script[\s\S]*?</script>"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"<style[\s\S]*?</style>"#, with: "", options: .regularExpression)
-            .replacingOccurrences(of: #"<br\s*/?>"#, with: "\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"</p>"#, with: "\n\n", options: [.regularExpression, .caseInsensitive])
-            .replacingOccurrences(of: #"<[^>]+>"#, with: " ", options: .regularExpression)
+        replacingOccurrences(of: #"(?is)<(head|script|style)\b[^>]*>.*?</\1\s*>"#, with: "", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)<br\s*/?>"#, with: "\n", options: .regularExpression)
+            .replacingOccurrences(of: #"(?i)</(?:p|div|h[1-6]|li|blockquote|tr)\s*>"#, with: "\n\n", options: .regularExpression)
+            .replacingOccurrences(of: #"<[^>]+>"#, with: "", options: .regularExpression)
     }
 
     func firstCapture(pattern: String) -> String? {

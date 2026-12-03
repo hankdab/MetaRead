@@ -12,7 +12,7 @@ enum AppSection: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .shelf:     "书架"
-        case .discover:  "发现"
+        case .discover:  "搜索"
         case .nas:       "服务"
         case .downloads: "下载"
         case .settings:  "设置"
@@ -34,20 +34,32 @@ enum AppSection: String, CaseIterable, Identifiable {
 
 struct RootView: View {
     @EnvironmentObject private var store: AppStore
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isShowingStartupOverlay = true
+    @State private var isStartupAnimating = false
 
     var body: some View {
         ZStack {
             #if os(macOS)
-            macOSLayout()
+            WorkspaceLayout()
             #else
+            // Keep the same navigation identity when a fold changes size classes.
             iOSLayout()
             #endif
         }
         .task { await dismissStartup() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                Task { try? await store.flushScheduledSave() }
+            }
+        }
+        .preferredColorScheme(.light)
+        .onAppear {
+            isStartupAnimating = true
+        }
         .overlay {
             if isShowingStartupOverlay {
-                StartupLoadingView()
+                StartupLoadingView(isAnimating: isStartupAnimating)
                     .transition(.opacity)
                     .ignoresSafeArea()
             }
@@ -91,11 +103,6 @@ private struct iOSLayout: View {
                 .tabItem { Label(AppSection.discover.title,  systemImage: AppSection.discover.icon) }
                 .tag(AppSection.discover)
 
-            NASView()
-                .environmentObject(store)
-                .tabItem { Label(AppSection.nas.title,       systemImage: AppSection.nas.icon) }
-                .tag(AppSection.nas)
-
             DownloadsView()
                 .environmentObject(store)
                 .tabItem { Label(AppSection.downloads.title, systemImage: AppSection.downloads.icon) }
@@ -107,23 +114,51 @@ private struct iOSLayout: View {
                 .tag(AppSection.settings)
         }
         .tint(AppTheme.accent)
+        .background(AppTheme.background.ignoresSafeArea())
+        .toolbarBackground(AppTheme.surface, for: .tabBar)
+        .toolbarBackground(.visible, for: .tabBar)
     }
 }
 #endif
 
 // MARK: - macOS layout (sidebar)
 
-#if os(macOS)
-private struct macOSLayout: View {
+private struct WorkspaceLayout: View {
     @EnvironmentObject private var store: AppStore
     @State private var selection: AppSection? = .shelf
 
     var body: some View {
         NavigationSplitView {
-            List(AppSection.allCases, selection: $selection) { section in
-                Label(section.title, systemImage: section.icon)
-                    .tag(section)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Image("LaunchIcon")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 34, height: 34)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("元阅")
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(AppTheme.ink)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 16)
+
+                Divider()
+                    .opacity(0.45)
+
+                List(selection: $selection) {
+                    Section {
+                        ForEach(AppSection.allCases) { section in
+                            Label(section.title, systemImage: section.icon)
+                                .tag(section)
+                        }
+                    }
+                }
+                .scrollContentBackground(.hidden)
             }
+            .background(AppTheme.background)
             .navigationSplitViewColumnWidth(min: 160, ideal: 180)
             .navigationTitle("元阅")
         } detail: {
@@ -135,11 +170,12 @@ private struct macOSLayout: View {
             case .settings:  SettingsView().environmentObject(store)
             }
         }
-        .frame(minWidth: 900, minHeight: 600)
+        #if os(macOS)
+        .frame(minWidth: 760, minHeight: 560)
+        #endif
         .tint(AppTheme.accent)
     }
 }
-#endif
 
 // MARK: - First-launch server setup guide
 
@@ -356,42 +392,30 @@ struct ServerSetupGuideView: View {
 // MARK: - Startup overlay
 
 private struct StartupLoadingView: View {
+    var isAnimating: Bool
+
     var body: some View {
-        ZStack {
-            AppTheme.background.ignoresSafeArea()
+        GeometryReader { proxy in
+            let imageWidth = min(proxy.size.width * 0.54, 280)
 
-            VStack(spacing: 0) {
-                Spacer()
+            ZStack {
+                AppTheme.background.ignoresSafeArea()
 
-                // App icon
-                Image("LaunchIcon")
-                    .resizable()
-                    .aspectRatio(contentMode: .fit)
-                    .frame(width: 88, height: 88)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .shadow(color: .black.opacity(0.18), radius: 24, y: 10)
+                VStack(spacing: 14) {
+                    Image("Image2")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: imageWidth)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .shadow(color: .black.opacity(0.16), radius: 24, x: 0, y: 14)
+                        .scaleEffect(isAnimating ? 1.014 : 0.992)
+                        .animation(.easeInOut(duration: 0.86).repeatForever(autoreverses: true), value: isAnimating)
 
-                // App name
-                VStack(spacing: 4) {
-                    Text("元阅")
-                        .font(.system(size: 15, weight: .medium, design: .default))
-                        .kerning(3)
-                        .foregroundStyle(AppTheme.ink)
-
-                    Text("MetaRead")
-                        .font(.system(size: 10, weight: .regular))
-                        .kerning(2)
-                        .foregroundStyle(AppTheme.mutedInk)
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(AppTheme.accent.opacity(0.62))
                 }
-                .padding(.top, 20)
-
-                Spacer()
-
-                // Subtle loading indicator at bottom
-                ProgressView()
-                    .controlSize(.small)
-                    .tint(AppTheme.mutedInk.opacity(0.4))
-                    .padding(.bottom, 52)
+                .offset(y: -18)
             }
         }
     }

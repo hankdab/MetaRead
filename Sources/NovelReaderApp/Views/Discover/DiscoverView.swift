@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct DiscoverView: View {
+struct LegacySourceSearchView: View {
     @EnvironmentObject private var store: AppStore
     @State private var keyword = ""
     @FocusState private var isKeywordFocused: Bool

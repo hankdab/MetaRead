@@ -15,6 +15,51 @@ struct LibrarySnapshot: Codable, Sendable {
     var readerTheme: ReaderTheme
 }
 
+struct ChapterContentChange: Sendable {
+    var bookID, chapterID: UUID
+    var bookTitle, chapterTitle, content: String
+}
+
+actor LibrarySnapshotWriter {
+    private let fileURL: URL?
+    private lazy var storage = SQLiteLibraryStorage(fileURL: fileURL)
+    private var lastRevision = 0
+
+    init(fileURL: URL? = nil) { self.fileURL = fileURL }
+
+    func save(_ snapshot: LibrarySnapshot, revision: Int) throws {
+        guard revision > lastRevision else { return }
+        try storage.save(snapshot)
+        lastRevision = revision
+    }
+
+    func saveMetadata(_ snapshot: LibrarySnapshot, revision: Int) throws {
+        guard revision > lastRevision else { return }
+        try storage.saveMetadata(snapshot, revision: revision)
+        lastRevision = revision
+    }
+
+    func saveChapterContent(bookID: UUID, chapterID: UUID, bookTitle: String, chapterTitle: String, content: String) throws {
+        try storage.saveChapterContent(bookID: bookID, chapterID: chapterID, bookTitle: bookTitle,
+                                       chapterTitle: chapterTitle, content: content)
+    }
+
+    func saveChanges(_ changes: [ChapterContentChange], snapshot: LibrarySnapshot, revision: Int) throws {
+        guard revision > lastRevision else { return }
+        try storage.saveChanges(changes, snapshot: snapshot, revision: revision)
+        lastRevision = revision
+    }
+
+    func contents(for id: UUID) throws -> [UUID: String] {
+        try storage.contents(for: id)
+    }
+
+    func loadMetadataAndContents() throws -> LibrarySnapshot {
+        try storage.loadMetadataAndContents()
+    }
+
+}
+
 struct JSONLibraryStorage: LibraryStorage {
     private let customFileURL: URL?
 
@@ -70,6 +115,7 @@ enum StorageError: LocalizedError {
 
 final class SQLiteLibraryStorage: LibraryStorage {
     private var db: OpaquePointer?
+    private var lastMetadataRevision: Int?
 
     init(fileURL: URL? = nil) {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -79,6 +125,7 @@ final class SQLiteLibraryStorage: LibraryStorage {
         if sqlite3_open(url.path, &db) != SQLITE_OK {
             assertionFailure(lastError)
         }
+        sqlite3_busy_timeout(db, 5000)
         try? migrate()
     }
 
@@ -86,46 +133,169 @@ final class SQLiteLibraryStorage: LibraryStorage {
         sqlite3_close(db)
     }
 
-    func load() throws -> LibrarySnapshot {
-        let sql = "SELECT value FROM app_storage WHERE key = ?"
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            throw StorageError.sqlite(lastError)
+    private func snapshot(for key: String) throws -> LibrarySnapshot? {
+        var snapshot: LibrarySnapshot?
+        try query("SELECT value FROM app_storage WHERE key = ?", [key]) { row in
+            guard let bytes = sqlite3_column_blob(row, 0) else { throw StorageError.sqlite("书库快照为空") }
+            let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
+            snapshot = try JSONDecoder.appDecoder.decode(LibrarySnapshot.self, from: data)
         }
-        defer { sqlite3_finalize(statement) }
+        return snapshot
+    }
 
-        bind("snapshot", to: statement, at: 1)
-        guard sqlite3_step(statement) == SQLITE_ROW else {
-            return LibrarySnapshot(books: [], sources: [], nasConnections: [], downloads: [], readerTheme: .classic)
+    func loadMetadata() throws -> LibrarySnapshot {
+        var metadata = try snapshot(for: "snapshot") ?? LibrarySnapshot(books: [], sources: [], nasConnections: [],
+                                                                         downloads: [], readerTheme: .classic)
+        // A metadata-only checkpoint can precede the first full legacy migration.
+        if let legacy = try snapshot(for: "legacy_contents") {
+            let books = Dictionary(legacy.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            for index in metadata.books.indices {
+                guard let book = books[metadata.books[index].id] else { continue }
+                let contents = Dictionary(book.chapters.map { ($0.id, $0.localText) }, uniquingKeysWith: { first, _ in first })
+                metadata.books[index].mergeContents(contents)
+            }
         }
+        return metadata
+    }
 
-        guard let bytes = sqlite3_column_blob(statement, 0) else {
-            return LibrarySnapshot(books: [], sources: [], nasConnections: [], downloads: [], readerTheme: .classic)
+    func contents(for bookID: UUID) throws -> [UUID: String] {
+        var result: [UUID: String] = [:]
+        try query("SELECT chapter_id, content FROM chapter_contents WHERE book_id = ?", [bookID.uuidString]) { row in
+            if let id = UUID(uuidString: columnText(row, 0)) { result[id] = columnText(row, 1) }
         }
-        let count = Int(sqlite3_column_bytes(statement, 0))
-        let data = Data(bytes: bytes, count: count)
-        return try JSONDecoder.appDecoder.decode(LibrarySnapshot.self, from: data)
+        return result
+    }
+
+    func loadMetadataAndContents() throws -> LibrarySnapshot {
+        try transaction(begin: "BEGIN") {
+            var metadata = try loadMetadata()
+            for index in metadata.books.indices {
+                let contents = try contents(for: metadata.books[index].id)
+                metadata.books[index].mergeContents(contents)
+            }
+            return metadata
+        }
+    }
+
+    func load() throws -> LibrarySnapshot { try loadMetadataAndContents() }
+
+    private func writeMetadata(_ snapshot: LibrarySnapshot) throws {
+        var metadata = snapshot
+        for i in metadata.books.indices {
+            for j in metadata.books[i].chapters.indices where !metadata.books[i].chapters[j].localText.isEmpty {
+                metadata.books[i].chapters[j].localText = ""
+            }
+        }
+        let encoder = JSONEncoder.appEncoder
+        encoder.outputFormatting = []
+        try upsert(key: "snapshot", data: encoder.encode(metadata))
+    }
+
+    func saveMetadata(_ snapshot: LibrarySnapshot, revision: Int) throws {
+        try saveChanges([], snapshot: snapshot, revision: revision)
+    }
+
+    func saveChanges(_ changes: [ChapterContentChange], snapshot: LibrarySnapshot, revision: Int) throws {
+        if let previous = lastMetadataRevision, revision < previous { return }
+        try transaction {
+            for change in changes {
+                try writeChapter(book: change.bookID.uuidString, chapter: change.chapterID.uuidString,
+                                 title: change.bookTitle, heading: change.chapterTitle, content: change.content)
+            }
+            // Preserve the old inline payload without reading or changing either chapter table.
+            try query("""
+                INSERT OR IGNORE INTO app_storage(key, value, updated_at)
+                SELECT 'legacy_contents', value, updated_at FROM app_storage WHERE key = 'snapshot'
+                AND NOT EXISTS (SELECT 1 FROM app_storage WHERE key = 'split_storage')
+                """)
+            try markSplitStorage()
+            try writeMetadata(snapshot)
+        }
+        lastMetadataRevision = revision
+    }
+
+    private func markSplitStorage() throws {
+        try query("INSERT OR IGNORE INTO app_storage VALUES ('split_storage', X'01', 0)")
     }
 
     func save(_ snapshot: LibrarySnapshot) throws {
-        let data = try JSONEncoder.appEncoder.encode(snapshot)
-        let searchIndexSignature = snapshot.books.searchIndexSignature
-        let previousSearchIndexSignature = stringValue(for: "books_search_index_signature")
-        let hasSearchIndex = searchIndexRowCount() > 0
-
-        try upsert(key: "snapshot", data: data)
-
-        guard previousSearchIndexSignature != searchIndexSignature else {
-            return
+        try transaction {
+            var stale: [String: Set<String>] = [:]
+            try query("SELECT book_id, chapter_id FROM chapter_contents") { row in
+                stale[columnText(row, 0), default: []].insert(columnText(row, 1))
+            }
+            // Legacy FTS entries used positive automatic rowids. New entries use the
+            // negative of the content rowid, so even identically titled chapters are distinct.
+            try query("DELETE FROM chapter_fts WHERE rowid > 0")
+            for book in snapshot.books {
+                for chapter in book.chapters where !chapter.localText.isEmpty {
+                    stale[book.id.uuidString]?.remove(chapter.id.uuidString)
+                    try writeChapter(book: book.id.uuidString, chapter: chapter.id.uuidString,
+                                     title: book.title, heading: chapter.title, content: chapter.localText)
+                }
+            }
+            for (book, chapters) in stale {
+                for chapter in chapters { try deleteChapter(book: book, chapter: chapter) }
+            }
+            try writeMetadata(snapshot)
+            try markSplitStorage()
+            try query("DELETE FROM app_storage WHERE key IN ('legacy_contents','books_search_index_signature')")
         }
+    }
 
-        if previousSearchIndexSignature == nil, hasSearchIndex {
-            try upsert(key: "books_search_index_signature", data: Data(searchIndexSignature.utf8))
-            return
+    func saveChapterContent(bookID: UUID, chapterID: UUID, bookTitle: String, chapterTitle: String, content: String) throws {
+        try transaction {
+            try writeChapter(book: bookID.uuidString, chapter: chapterID.uuidString,
+                             title: bookTitle, heading: chapterTitle, content: content)
         }
+    }
 
-        try rebuildSearchIndex(snapshot)
-        try upsert(key: "books_search_index_signature", data: Data(searchIndexSignature.utf8))
+    private func deleteChapter(book: String, chapter: String) throws {
+        try query("""
+            DELETE FROM chapter_fts WHERE rowid = (SELECT -rowid FROM chapter_contents WHERE book_id=? AND chapter_id=?)
+            """, [book, chapter])
+        try query("DELETE FROM chapter_contents WHERE book_id=? AND chapter_id=?", [book, chapter])
+    }
+
+    private func writeChapter(book: String, chapter: String, title: String, heading: String, content: String) throws {
+        guard !content.isEmpty else { try deleteChapter(book: book, chapter: chapter); return }
+        try query("""
+            INSERT INTO chapter_contents(book_id,chapter_id,content,updated_at) VALUES (?,?,?,strftime('%s','now'))
+            ON CONFLICT(book_id,chapter_id) DO UPDATE SET content=excluded.content, updated_at=excluded.updated_at
+            WHERE content != excluded.content
+            """, [book, chapter, content])
+        let changed = sqlite3_changes(db) > 0
+        try query("""
+            INSERT OR REPLACE INTO chapter_fts(rowid,book_id,book_title,chapter_title,content)
+            SELECT -c.rowid,c.book_id,?,?,c.content FROM chapter_contents AS c
+            WHERE c.book_id=? AND c.chapter_id=? AND (?='1' OR NOT EXISTS (
+              SELECT 1 FROM chapter_fts WHERE rowid=-c.rowid AND book_title=? AND chapter_title=?))
+            """, [title, heading, book, chapter, changed ? "1" : "0", title, heading])
+    }
+
+    private func transaction<T>(begin: String = "BEGIN IMMEDIATE", _ work: () throws -> T) throws -> T {
+        try query(begin)
+        do {
+            let value = try work()
+            try query("COMMIT")
+            return value
+        } catch {
+            try? query("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func query(_ sql: String, _ values: [String] = [], row: (OpaquePointer?) throws -> Void = { _ in }) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { throw StorageError.sqlite(lastError) }
+        defer { sqlite3_finalize(statement) }
+        for (index, value) in values.enumerated() { bind(value, to: statement, at: Int32(index + 1)) }
+        var code = sqlite3_step(statement)
+        while code == SQLITE_ROW {
+            try row(statement)
+            code = sqlite3_step(statement)
+        }
+        guard code == SQLITE_DONE else { throw StorageError.sqlite(lastError) }
     }
 
     private func upsert(key: String, data: Data) throws {
@@ -194,6 +364,12 @@ final class SQLiteLibraryStorage: LibraryStorage {
         guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else {
             throw StorageError.sqlite(lastError)
         }
+        try query("""
+            CREATE TABLE IF NOT EXISTS chapter_contents (
+                book_id TEXT NOT NULL, chapter_id TEXT NOT NULL, content TEXT NOT NULL, updated_at REAL NOT NULL,
+                PRIMARY KEY (book_id, chapter_id)
+            )
+            """)
         let ftsSQL = """
         CREATE VIRTUAL TABLE IF NOT EXISTS chapter_fts USING fts5(
             book_id UNINDEXED,
@@ -203,56 +379,6 @@ final class SQLiteLibraryStorage: LibraryStorage {
         )
         """
         _ = sqlite3_exec(db, ftsSQL, nil, nil, nil)
-    }
-
-    private func rebuildSearchIndex(_ snapshot: LibrarySnapshot) throws {
-        guard sqlite3_exec(db, "DELETE FROM chapter_fts", nil, nil, nil) == SQLITE_OK else {
-            return
-        }
-        let sql = "INSERT INTO chapter_fts (book_id, book_title, chapter_title, content) VALUES (?, ?, ?, ?)"
-        for book in snapshot.books {
-            for chapter in book.chapters where !chapter.localText.isEmpty {
-                var statement: OpaquePointer?
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else { continue }
-                bind(book.id.uuidString, to: statement, at: 1)
-                bind(book.title, to: statement, at: 2)
-                bind(chapter.title, to: statement, at: 3)
-                bind(chapter.localText, to: statement, at: 4)
-                sqlite3_step(statement)
-                sqlite3_finalize(statement)
-            }
-        }
-    }
-
-    private func stringValue(for key: String) -> String? {
-        let sql = "SELECT value FROM app_storage WHERE key = ?"
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            return nil
-        }
-        defer { sqlite3_finalize(statement) }
-
-        bind(key, to: statement, at: 1)
-        guard sqlite3_step(statement) == SQLITE_ROW,
-              let bytes = sqlite3_column_blob(statement, 0) else {
-            return nil
-        }
-        let count = Int(sqlite3_column_bytes(statement, 0))
-        let data = Data(bytes: bytes, count: count)
-        return String(data: data, encoding: .utf8)
-    }
-
-    private func searchIndexRowCount() -> Int {
-        let sql = "SELECT COUNT(*) FROM chapter_fts"
-        var statement: OpaquePointer?
-        guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK else {
-            return 0
-        }
-        defer { sqlite3_finalize(statement) }
-        guard sqlite3_step(statement) == SQLITE_ROW else {
-            return 0
-        }
-        return Int(sqlite3_column_int(statement, 0))
     }
 
     private var lastError: String {
@@ -265,15 +391,33 @@ final class SQLiteLibraryStorage: LibraryStorage {
     }
 
     private func bind(_ text: String, to statement: OpaquePointer?, at index: Int32) {
-        sqlite3_bind_text(statement, index, text, -1, transientDestructor)
+        sqlite3_bind_text(statement, index, text, Int32(text.utf8.count), transientDestructor)
     }
 
     private func columnText(_ statement: OpaquePointer?, _ index: Int32) -> String {
         guard let cString = sqlite3_column_text(statement, index) else { return "" }
-        return String(cString: cString)
+        return String(decoding: UnsafeBufferPointer(start: cString, count: Int(sqlite3_column_bytes(statement, index))), as: UTF8.self)
     }
 
     private func fallbackSearch(keyword: String) throws -> [LibrarySearchHit] {
+        // FTS5's default tokenizer groups adjacent Han characters. Substring searches
+        // can still use its stored content without decoding every book into memory.
+        var matches: [LibrarySearchHit] = []
+        try query("""
+            SELECT book_id, book_title, chapter_title, content FROM chapter_fts
+            WHERE instr(lower(content), lower(?)) > 0 LIMIT 50
+            """, [keyword]) { row in
+            guard let id = UUID(uuidString: columnText(row, 0)) else { return }
+            matches.append(LibrarySearchHit(bookID: id, bookTitle: columnText(row, 1), chapterTitle: columnText(row, 2),
+                                            snippet: columnText(row, 3).snippet(around: keyword)))
+        }
+        if !matches.isEmpty { return matches }
+        var legacy = false
+        try query("""
+            SELECT 1 WHERE EXISTS (SELECT 1 FROM app_storage WHERE key='legacy_contents')
+            OR NOT EXISTS (SELECT 1 FROM app_storage WHERE key='split_storage')
+            """) { _ in legacy = true }
+        guard legacy else { return [] }
         let snapshot = try load()
         return snapshot.books.flatMap { book in
             book.chapters.compactMap { chapter in
@@ -300,14 +444,11 @@ private extension String {
     }
 }
 
-private extension Array where Element == Book {
-    var searchIndexSignature: String {
-        map { book in
-            let chapterSignature = book.chapters.map { chapter in
-                "\(chapter.id.uuidString):\(chapter.title):\(chapter.localText.count)"
-            }.joined(separator: ",")
-            return "\(book.id.uuidString):\(book.title):\(book.author):\(chapterSignature)"
-        }.joined(separator: "|")
+extension Book {
+    mutating func mergeContents(_ contents: [UUID: String]) {
+        for index in chapters.indices {
+            if let text = contents[chapters[index].id] { chapters[index].localText = text }
+        }
     }
 }
 

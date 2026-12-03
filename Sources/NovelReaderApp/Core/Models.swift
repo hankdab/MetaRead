@@ -20,6 +20,7 @@ enum ReadingStatus: String, Codable, CaseIterable, Identifiable, Sendable {
 enum BookFormat: String, Codable, CaseIterable, Sendable {
     case txt
     case epub
+    case pdf
     case web
 }
 
@@ -39,11 +40,15 @@ struct Book: Identifiable, Codable, Hashable, Sendable {
     /// breaks books whose URL contains embedded JSON (e.g. 阅读助手 source).
     var remoteBookURLString: String?
     var isReaderServerBacked: Bool?
+    var novelIdentity: NovelIdentity?
     var status: ReadingStatus
     var progress: ReadingProgress
     var chapters: [Chapter]
     var addedAt: Date
     var updatedAt: Date
+
+    var resolvedLocalURL: URL? { LibraryCache.resolve(localURL) }
+    var resolvedCoverImageURL: URL? { LibraryCache.resolve(coverImageURL) }
 
     init(
         id: UUID = UUID(),
@@ -58,6 +63,7 @@ struct Book: Identifiable, Codable, Hashable, Sendable {
         remoteBookURL: URL? = nil,
         remoteBookURLString: String? = nil,
         isReaderServerBacked: Bool = false,
+        novelIdentity: NovelIdentity? = nil,
         status: ReadingStatus,
         progress: ReadingProgress,
         chapters: [Chapter],
@@ -76,6 +82,7 @@ struct Book: Identifiable, Codable, Hashable, Sendable {
         self.remoteBookURL = remoteBookURL
         self.remoteBookURLString = remoteBookURLString ?? remoteBookURL?.absoluteString
         self.isReaderServerBacked = isReaderServerBacked
+        self.novelIdentity = novelIdentity
         self.status = status
         self.progress = progress
         self.chapters = chapters
@@ -88,15 +95,21 @@ struct Chapter: Identifiable, Codable, Hashable, Sendable {
     var id = UUID()
     var index: Int
     var remoteIndex: Int?
+    var remoteID: String?
+    var isLocked: Bool?
     var title: String
     var url: URL?
     var localText: String
     var isDownloaded: Bool
 
-    init(id: UUID = UUID(), index: Int, remoteIndex: Int? = nil, title: String, url: URL?, localText: String, isDownloaded: Bool) {
+    var hasReaderText: Bool { localText.contains { !$0.isWhitespace } }
+
+    init(id: UUID = UUID(), index: Int, remoteIndex: Int? = nil, remoteID: String? = nil, isLocked: Bool? = nil, title: String, url: URL?, localText: String, isDownloaded: Bool) {
         self.id = id
         self.index = index
         self.remoteIndex = remoteIndex
+        self.remoteID = remoteID
+        self.isLocked = isLocked
         self.title = title
         self.url = url
         self.localText = localText
@@ -140,6 +153,13 @@ enum ReaderFontDesign: String, Codable, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum ReaderReadingMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case paged, scroll
+    var id: Self { self }
+    var title: String { self == .paged ? "翻页阅读" : "上下滚动" }
+    var symbol: String { self == .paged ? "book.pages" : "scroll" }
+}
+
 struct ReaderTheme: Identifiable, Codable, Hashable, Sendable {
     var id = UUID()
     var name: String
@@ -153,6 +173,19 @@ struct ReaderTheme: Identifiable, Codable, Hashable, Sendable {
     var isBold: Bool
     var foregroundHex: String
     var backgroundHex: String
+
+    var readingModeRawValue: String?
+    var dualPageWhenUnfolded: Bool?
+
+    var readingMode: ReaderReadingMode {
+        get { readingModeRawValue.flatMap(ReaderReadingMode.init(rawValue:)) ?? .paged }
+        set { readingModeRawValue = newValue.rawValue }
+    }
+
+    var effectiveDualPageWhenUnfolded: Bool {
+        get { dualPageWhenUnfolded ?? true }
+        set { dualPageWhenUnfolded = newValue }
+    }
 
     var effectiveCharacterSpacing: Double {
         get { characterSpacing ?? 0 }
@@ -178,8 +211,8 @@ struct ReaderTheme: Identifiable, Codable, Hashable, Sendable {
         firstLineIndent: 2,
         fontDesignRawValue: ReaderFontDesign.serif.rawValue,
         isBold: false,
-        foregroundHex: "#2A2723",
-        backgroundHex: "#F5EFE3"
+        foregroundHex: "#2B251D",
+        backgroundHex: "#F4ECD8"
     )
 }
 
@@ -243,6 +276,7 @@ struct NASConnection: Identifiable, Codable, Hashable, Sendable {
 }
 
 enum NASKind: String, Codable, CaseIterable, Identifiable, Sendable {
+    case goNovel
     case readerServer
     case webDAV
     case smb
@@ -252,6 +286,7 @@ enum NASKind: String, Codable, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .goNovel: "go-novel-dl"
         case .readerServer: "阅读服务器"
         case .webDAV: "WebDAV"
         case .smb: "SMB"
@@ -278,6 +313,8 @@ struct NASDiscoveryResult: Identifiable, Hashable, Sendable {
 
     var url: URL? {
         switch kind {
+        case .goNovel:
+            return URL(string: "http://\(host):\(port)/novel")
         case .readerServer:
             return URL(string: "http://\(host):\(port)/")
         case .webDAV:
@@ -373,6 +410,9 @@ struct DownloadTaskItem: Identifiable, Codable, Hashable, Sendable {
     var state: DownloadState
     var message: String
     var createdAt: Date
+    var novelRequest: NovelDownloadRequest?
+
+    var resolvedLocalURL: URL? { LibraryCache.resolve(localURL) }
 
     init(
         id: UUID = UUID(),

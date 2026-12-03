@@ -9,3 +9,10 @@ DerivedData/
 dist/
 *.dmg
 .claude/
+HarmonyOS/**/.hvigor/
+HarmonyOS/**/build/
+HarmonyOS/**/entry/build/
+Android/**/.gradle/
+Android/**/build/
+Android/**/app/build/
+Deploy/**/*.tar

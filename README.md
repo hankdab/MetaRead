@@ -1,12 +1,12 @@
 # 元阅 MetaRead
 
 <p align="center">
-  <img src="docs/icon-placeholder.png" alt="元阅" width="80" />
+  <img src="Sources/NovelReaderApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-128.png" alt="元阅" width="80" />
 </p>
 
 <p align="center">
-  <b>一款原生 Apple 平台小说阅读器</b><br/>
-  支持 iOS · iPadOS · macOS
+  <b>一款原生 Apple 平台私人小说与电子书阅读器</b><br/>
+  支持 iPhone · iPhone Duo 折叠屏 · iPad · macOS · tvOS
 </p>
 
 <p align="center">
@@ -25,11 +25,18 @@
 
 ## 简介
 
-**元阅（MetaRead）** 是一款面向 iOS、iPadOS、macOS 的私人小说阅读器。可连接家中的 [阅读（Legado）](https://github.com/hectorqin/reader) 服务器同步书架，也支持本地 TXT/EPUB 导入、WebDAV NAS 浏览、可配置书源搜索等功能。
+**元阅（MetaRead）** 是一款面向 iPhone（含 iPhone Duo 折叠屏）、iPad、macOS 与 tvOS 的原生私人阅读器。支持本地 TXT / EPUB / PDF 导入、连接家中 [阅读（Legado）](https://github.com/hectorqin/reader) 或 [go-novel-dl](https://github.com/guohuiyuan/go-novel-dl) 服务、WebDAV NAS 浏览以及可配置书源搜索。
 
 本项目的服务端接口协议借鉴了 **[hectorqin/reader](https://github.com/hectorqin/reader)**（阅读3 服务器版），在此特别感谢该项目及其社区的贡献。
 
 ## 功能特性
+
+### v0.2.0 亮点
+- **iPhone Duo 折叠屏与沉浸式阅读**：外屏上下分区书架、展开双页对开阅读、右侧竖向悬浮工具栏（4 秒自动隐藏）与横屏滚动双指滑动收起目录。
+- **高帧率双引擎渲染**：CoreText `CTFramesetter` 横向分页 + 单 `UITextView` 原生纵向滚动，搭配多级字体/排版缓存与 UTF-16 字符级进度恢复。
+- **PDF 原生支持（PDFKit）**：支持本地与 NAS 导入 PDF，提取目录大纲与首页封面，横屏展开自动双页对开并适配中性背景画布。
+- **EPUB 与存储升级**：保留段落换行、支持内嵌插图图文混排；SQLite 元数据与章节正文分层存储并兼容旧版库无损迁移，沙盒容器重定位路径自动修复。
+- **go-novel-dl 与字体扩展**：支持 go-novel-dl 搜索/目录/按需章节/导出，内置霞鹜文楷、朱雀仿宋与中文标点占位收紧。
 
 ### 阅读体验
 - 沉浸式阅读界面，支持字号、行距、段距、加粗调节
@@ -40,9 +47,8 @@
 
 ### 书架管理
 - 连接 [阅读（Legado）服务器](https://github.com/hectorqin/reader) 自动同步书架
-- 首次启动引导配置服务器地址
-- 本地 TXT 文件导入与智能章节拆分
-- EPUB 基础解析（OPF spine、nav/NCX 目录、封面提取）
+- 通过设置配置服务器地址，启动不强制等待网络连接
+- 本地 TXT / EPUB / PDF 文件导入与目录解析
 - 书籍格式/状态标签、阅读进度追踪
 
 ### 书源与发现
@@ -58,7 +64,7 @@
 - 章节级缓存管理，支持离线阅读
 
 ### 数据与同步
-- SQLite 本地持久化 + FTS 全文搜索
+- SQLite 分层本地持久化 + FTS 全文搜索
 - 书库备份与恢复
 - NAS 密码 Keychain 安全存储
 - CloudKit 阅读状态同步（骨架）
@@ -75,9 +81,8 @@
 
 ### 环境要求
 
-- Xcode 15+
-- iOS 17+ / macOS 14+
-- Swift 5.9+
+- Xcode 16+ / Swift 6
+- iOS 17+ / macOS 14+ / tvOS 17+
 
 ### 编译运行
 
@@ -114,6 +119,8 @@ Sources/NovelReaderApp
 │   ├── Shared/     # 共享组件
 │   └── Shelf/      # 书架
 └── Resources/    # 资源文件
+
+Sources/NovelReaderTVApp   # tvOS 阅读服务器客户端
 ```
 
 ## 致谢

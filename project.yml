@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "6.0"
     SWIFT_COMPILATION_MODE: singlefile
     CURRENT_PROJECT_VERSION: "1"
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.2.0"
 targets:
   NovelReader-iOS:
     type: application
@@ -30,6 +30,7 @@ targets:
         CFBundleName: 元阅
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
         UISupportedInterfaceOrientations:
@@ -55,10 +56,12 @@ targets:
           - _ssh._tcp
         CFBundleDocumentTypes:
           - CFBundleTypeName: Novel files
+            CFBundleTypeRole: Viewer
             LSHandlerRank: Owner
             LSItemContentTypes:
               - public.plain-text
               - org.idpf.epub-container
+              - com.adobe.pdf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cyberzen.reader
@@ -85,6 +88,7 @@ targets:
         CFBundleName: 元阅
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: 用于发现并连接家中的 NAS 服务。
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
@@ -96,10 +100,12 @@ targets:
           - _ssh._tcp
         CFBundleDocumentTypes:
           - CFBundleTypeName: Novel files
+            CFBundleTypeRole: Viewer
             LSHandlerRank: Owner
             LSItemContentTypes:
               - public.plain-text
               - org.idpf.epub-container
+              - com.adobe.pdf
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cyberzen.reader.macos

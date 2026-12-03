@@ -8,16 +8,44 @@ struct ReaderView: View {
     @State private var chapterIndex: Int
     @State private var showCatalog = false
     @State private var showStylePanel = false
+    @State private var showDownload = false
     @State private var loadingChapterIDs: Set<UUID> = []
     @State private var contentLoadError: String?
+    #if os(iOS)
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var showsHUD = false
+    @State private var showsScrubber = false
+    @State private var isScrubbing = false
+    @State private var showCacheMenu = false
+    @State private var hudInteractionToken = UUID()
+    @State private var showsSidebar = true
+    @State private var location: ReaderLocation
+    #endif
+    private let requestedChapter: Int?
+    private var onClose: (() -> Void)?
+    private var embedded: Bool
     #if os(macOS)
     @State private var catalogVisibility: NavigationSplitViewVisibility = .detailOnly
     #endif
 
-    init(book: Book, initialChapterIndex: Int? = nil) {
+    init(book: Book, initialChapterIndex: Int? = nil, onClose: (() -> Void)? = nil, embedded: Bool = false) {
+        requestedChapter = initialChapterIndex
+        self.onClose = onClose
+        self.embedded = embedded
         _book = State(initialValue: book)
         let requestedIndex = initialChapterIndex ?? book.progress.chapterIndex
-        _chapterIndex = State(initialValue: min(requestedIndex, max(book.chapters.count - 1, 0)))
+        let maxChapterIndex = max(book.chapters.count - 1, 0)
+        _chapterIndex = State(initialValue: min(max(requestedIndex, 0), maxChapterIndex))
+        #if os(iOS)
+        let saved = book.progress.scrollOffset
+        let anchor = requestedIndex == book.progress.chapterIndex && saved.isFinite ? Int(min(max(0, saved), Double(Int32.max))) : 0
+        let initialLocation = ReaderLocation(anchor: anchor)
+        if requestedIndex == book.progress.chapterIndex {
+            initialLocation.fraction = min(1, max(0, book.progress.percentage * Double(book.chapters.count) - Double(requestedIndex)))
+        }
+        _location = State(initialValue: initialLocation)
+        #endif
     }
 
     private var displayedBook: Book {
@@ -31,35 +59,71 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        if displayedBook.format == .pdf {
+            PDFReaderView(book: displayedBook, initialChapterIndex: requestedChapter) {
+                if let onClose { onClose() } else { dismiss() }
+            }
+            .id(displayedBook.id)
+        } else {
+            textReader
+        }
+    }
+
+    private var textReader: some View {
         #if os(iOS)
         NavigationStack {
-            readerDetail
+            immersiveReader.toolbar(.hidden, for: .navigationBar)
+        }
+        .sheet(isPresented: $showCatalog) {
+            NavigationStack { catalogList.toolbar { Button("完成") { showCatalog = false } } }
+        }
+        .sheet(isPresented: $showStylePanel, onDismiss: store.saveMetadata) { ReaderStylePanel() }
+        .sheet(isPresented: $showDownload) { NovelDownloadSheet(book: displayedBook) }
+        .readerHUDAutoHide(interaction: hudInteractionToken,
+                           enabled: showsHUD && chapterHasContent && !isScrubbing && !showCatalog
+                               && !showStylePanel && !showDownload && !showCacheMenu) {
+            showsHUD = false
+            showsScrubber = false
+        }
+        .onChange(of: chapterHasContent, initial: true) { _, hasContent in
+            if !hasContent { showsHUD = true }
+        }
+        .task(id: chapter?.id) {
+            let index = chapterIndex
+            if displayedBook.progress.chapterIndex != index || displayedBook.status == .unread {
+                store.updateProgress(bookID: book.id, chapterIndex: index,
+                                     percentage: Double(index) / Double(max(1, displayedBook.chapters.count)))
+            }
+            await loadVisibleChapterIfNeeded()
+            if !Task.isCancelled { await store.prefetchAdjacentChaptersIfNeeded(bookID: book.id, chapterIndex: index) }
+        }
+        .onDisappear { checkpoint() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { checkpoint() } }
+        #else
+        Group {
+            if embedded {
+                NavigationStack { readerDetail }
+            } else {
+                NavigationSplitView(columnVisibility: $catalogVisibility) {
+                    catalogList
+                        .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
+                } detail: {
+                    readerDetail
+                }
+                .navigationSplitViewStyle(.balanced)
+            }
         }
         .sheet(isPresented: $showCatalog) {
             NavigationStack {
                 catalogList
-                    .navigationTitle("目录")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("关闭") { showCatalog = false } } }
             }
+            .frame(width: 420, height: 540)
         }
         .onChange(of: chapterIndex) { _, newValue in
             updateReadingProgress(newValue)
         }
-        .sheet(isPresented: $showStylePanel, onDismiss: store.save) {
-            ReaderStylePanel()
-                .environmentObject(store)
-        }
-        #else
-        NavigationSplitView(columnVisibility: $catalogVisibility) {
-            catalogList
-                .navigationSplitViewColumnWidth(min: 200, ideal: 240, max: 320)
-        } detail: {
-            readerDetail
-        }
-        .navigationSplitViewStyle(.balanced)
-        .onChange(of: chapterIndex) { _, newValue in
-            updateReadingProgress(newValue)
-        }
-        .sheet(isPresented: $showStylePanel, onDismiss: store.save) {
+        .sheet(isPresented: $showStylePanel, onDismiss: store.saveMetadata) {
             ReaderStylePanel()
                 .environmentObject(store)
         }
@@ -68,18 +132,41 @@ struct ReaderView: View {
 
     private var catalogList: some View {
         let book = displayedBook
-        return List(book.chapters) { chapter in
-            Button {
-                chapterIndex = chapter.index
-                showCatalog = false
-            } label: {
-                Text(chapter.title)
-                    .foregroundStyle(chapterIndex == chapter.index ? AppTheme.accent : AppTheme.ink)
+        return ScrollViewReader { proxy in
+            List(book.chapters) { chapter in
+                Button {
+                    #if os(iOS)
+                    jump(to: chapter.index)
+                    #else
+                    chapterIndex = chapter.index
+                    #endif
+                    showCatalog = false
+                } label: {
+                    HStack {
+                        Text(chapter.title)
+                            .foregroundStyle(.primary)
+                            .fontWeight(chapterIndex == chapter.index ? .semibold : .regular)
+                        Spacer(minLength: 8)
+                        if chapterIndex == chapter.index {
+                            Image(systemName: "checkmark")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .id(chapter.id)
+                .listRowBackground(Color.clear)
+            }
+            .onAppear {
+                if book.chapters.indices.contains(chapterIndex) {
+                    proxy.scrollTo(book.chapters[chapterIndex].id, anchor: .center)
+                }
             }
         }
         .navigationTitle("目录")
     }
 
+    #if os(macOS)
     private var readerDetail: some View {
         let book = displayedBook
         return ZStack {
@@ -94,8 +181,7 @@ struct ReaderView: View {
                     readingPercentage: readingPercentage,
                     isLoadingContent: loadingChapterIDs.contains(chapter.id),
                     contentLoadError: contentLoadError,
-                    retryAction: { Task { await loadVisibleChapterIfNeeded() } },
-                    onAdvanceToNextChapter: { moveChapter(1) }
+                    retryAction: { Task { await loadVisibleChapterIfNeeded() } }
                 )
                 .environmentObject(store)
             } else {
@@ -109,9 +195,9 @@ struct ReaderView: View {
                 canMoveForward: chapterIndex < book.chapters.count - 1,
                 catalogAction: {
                     #if os(macOS)
-                    withAnimation {
+                    if embedded { showCatalog = true } else { withAnimation {
                         catalogVisibility = catalogVisibility == .detailOnly ? .all : .detailOnly
-                    }
+                    } }
                     #else
                     showCatalog = true
                     #endif
@@ -125,28 +211,38 @@ struct ReaderView: View {
                     guard targetIndex != chapterIndex else { return }
                     chapterIndex = targetIndex
                 },
-                styleAction: { showStylePanel = true }
+                styleAction: { showStylePanel = true },
+                downloadAction: {
+                    if book.novelIdentity != nil { showDownload = true }
+                    else { store.cacheFollowingChapters(for: book, limit: 50) }
+                },
+                canDownload: book.novelIdentity != nil || canCacheFollowingChapters
             )
             .environmentObject(store)
         }
-        .navigationTitle("")
+        .navigationTitle(book.title)
         .platformInlineNavigationTitle()
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
                 Button {
-                    dismiss()
+                    if let onClose { onClose() } else { dismiss() }
                 } label: {
                     Label("关闭", systemImage: "xmark")
                 }
             }
             ToolbarItem(placement: .primaryAction) {
                 HStack {
-                    Button {
-                        store.cacheFollowingChapters(for: book, limit: 50)
+                    Menu {
+                        Button { store.cacheFollowingChapters(for: book, limit: 50) } label: {
+                            Label("缓存后续 50 章", systemImage: "arrow.down.to.line.compact")
+                        }.disabled(!canCacheFollowingChapters)
+                        if book.novelIdentity != nil {
+                            Button { showDownload = true } label: { Label("下载整本 / 导出", systemImage: "square.and.arrow.down") }
+                        }
                     } label: {
-                        Label("缓存后续", systemImage: "arrow.down.to.line.compact")
+                        Label("下载与缓存", systemImage: "arrow.down.to.line")
                     }
-                    .disabled(!canCacheFollowingChapters)
+                    .disabled(book.novelIdentity == nil && !canCacheFollowingChapters)
 
                     Button {
                         showStylePanel = true
@@ -156,7 +252,9 @@ struct ReaderView: View {
                 }
             }
         }
+        .sheet(isPresented: $showDownload) { NovelDownloadSheet(book: displayedBook) }
         .task(id: chapter?.id) {
+            updateReadingProgress(chapterIndex)
             await loadVisibleChapterIfNeeded()
         }
     }
@@ -172,15 +270,20 @@ struct ReaderView: View {
         let book = displayedBook
         let denominator = max(book.chapters.count - 1, 1)
         let percentage = Double(newValue) / Double(denominator)
-        store.updateProgress(bookID: book.id, chapterIndex: newValue, percentage: percentage)
+        if book.progress.chapterIndex != newValue || book.status == .unread {
+            store.updateProgress(bookID: book.id, chapterIndex: newValue, percentage: percentage)
+        }
     }
+
+    #endif
 
     @MainActor
     private func loadVisibleChapterIfNeeded() async {
+        do { try store.hydrateIfNeeded(book.id) } catch { contentLoadError = error.localizedDescription; return }
         let book = displayedBook
         guard book.chapters.indices.contains(chapterIndex) else { return }
         let chapter = book.chapters[chapterIndex]
-        guard chapter.localText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard !chapter.hasReaderText,
               store.canLoadReaderServerContent(for: book) else {
             contentLoadError = nil
             return
@@ -190,21 +293,24 @@ struct ReaderView: View {
         contentLoadError = nil
         let didLoad = await store.loadChapterContentIfNeeded(bookID: book.id, chapterIndex: chapterIndex)
         loadingChapterIDs.remove(chapter.id)
-        if !didLoad {
+        if !didLoad, self.chapter?.id == chapter.id {
             contentLoadError = store.activityMessage
         }
     }
 
+    #if os(macOS)
     private var readingPercentage: Double {
         let book = displayedBook
         guard book.chapters.count > 1 else { return book.progress.percentage }
         return Double(chapterIndex) / Double(max(book.chapters.count - 1, 1))
     }
 
+    #endif
+
     private var canCacheFollowingChapters: Bool {
         let book = displayedBook
         guard book.format == .web,
-              book.isReaderServerBacked == true || book.chapters.contains(where: { $0.url != nil }) else {
+              book.novelIdentity != nil || book.isReaderServerBacked == true || book.chapters.contains(where: { $0.url != nil }) else {
             return false
         }
         let startIndex = min(chapterIndex + 1, book.chapters.count)
@@ -212,6 +318,7 @@ struct ReaderView: View {
     }
 }
 
+#if os(macOS)
 private struct ReaderChapterPage: View {
     @EnvironmentObject private var store: AppStore
     var book: Book
@@ -221,151 +328,57 @@ private struct ReaderChapterPage: View {
     var isLoadingContent: Bool
     var contentLoadError: String?
     var retryAction: () -> Void
-    var onAdvanceToNextChapter: (() -> Void)?
-    private let topAnchorID = "reader-chapter-top"
-
-    private var isEmpty: Bool {
-        chapter.localText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var hasNextChapter: Bool {
-        chapterIndex < book.chapters.count - 1
-    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: store.readerTheme.paragraphSpacing) {
-                ReaderChapterHeader(book: book, chapterIndex: chapterIndex)
-
-                Text(chapter.title)
-                    .font(.system(size: 26, weight: .semibold, design: .serif))
-                    .padding(.bottom, 16)
-
-                // Content states — mutually exclusive
-                if isLoadingContent && isEmpty {
-                    ReaderChapterLoadingView(title: "正在读取正文…")
-                } else if isEmpty {
-                    ReaderChapterEmptyState(
-                        error: contentLoadError,
-                        isReaderServerBacked: book.isReaderServerBacked == true,
-                        retryAction: retryAction
-                    )
-                } else {
-                    ReaderBodyText(text: chapter.localText)
-                        .environmentObject(store)
-                }
-
-                ReaderChapterFooter(book: book, readingPercentage: readingPercentage)
-                    .environmentObject(store)
-
-                // Next-chapter trigger zone (iOS only, when content is loaded)
-                #if os(iOS)
-                if hasNextChapter && !isEmpty {
-                    ReaderNextChapterTrigger(
-                        nextChapterTitle: book.chapters[chapterIndex + 1].title,
-                        onAdvance: { onAdvanceToNextChapter?() }
-                    )
-                    .foregroundStyle(Color(hex: store.readerTheme.foregroundHex))
-                } else if !hasNextChapter && !isEmpty {
-                    ReaderEndOfBookView()
-                        .foregroundStyle(Color(hex: store.readerTheme.foregroundHex))
-                }
-                #endif
-            }
-            .foregroundStyle(Color(hex: store.readerTheme.foregroundHex))
-            #if os(macOS)
-            .frame(maxWidth: 820, alignment: .leading)
-            .frame(maxWidth: .infinity)
-            .padding(.horizontal, 56)
-            #else
-            .frame(maxWidth: 760, alignment: .leading)
-            .padding(.horizontal, 28)
-            #endif
-            .padding(.top, 34)
-            .padding(.bottom, 132)
-        }
-        // Force ScrollView recreation on chapter change → always starts at top
-        .id(chapterIndex)
-    }
-}
-
-// MARK: - Next chapter auto-advance trigger
-
-#if os(iOS)
-private struct ReaderNextChapterTrigger: View {
-    var nextChapterTitle: String
-    var onAdvance: () -> Void
-    @State private var hasTriggered = false
-    @State private var pullProgress: CGFloat = 0
-
-    var body: some View {
-        VStack(spacing: 16) {
-            Divider()
-                .padding(.top, 12)
-
-            VStack(spacing: 10) {
-                Image(systemName: pullProgress >= 1.0 ? "checkmark.circle.fill" : "arrow.up.circle")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(.secondary.opacity(0.7))
-                    .rotationEffect(.degrees(pullProgress >= 1.0 ? 0 : min(Double(pullProgress) * 180, 180)))
-                    .animation(.easeOut(duration: 0.2), value: pullProgress)
-
-                Text(pullProgress >= 1.0 ? "松手进入下一章" : "继续下滑 → 下一章")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-
-                Text(nextChapterTitle)
-                    .font(.caption)
-                    .foregroundStyle(.secondary.opacity(0.7))
-                    .lineLimit(1)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
-        }
-        .background(
-            GeometryReader { geo in
-                Color.clear
-                    .onChange(of: geo.frame(in: .global).minY) { _, minY in
-                        guard !hasTriggered else { return }
-                        let screenHeight = UIScreen.main.bounds.height
-                        // Calculate how far past the bottom the user has scrolled
-                        let overscroll = screenHeight - minY
-                        let threshold: CGFloat = 120
-                        pullProgress = min(max(overscroll / threshold, 0), 1.2)
-
-                        if pullProgress >= 1.0 {
-                            hasTriggered = true
-                            let generator = UIImpactFeedbackGenerator(style: .medium)
-                            generator.impactOccurred()
-                            // Small delay so the user sees the checkmark
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                                onAdvance()
-                            }
+        GeometryReader { viewport in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    ReaderChapterHeader(book: book, chapterIndex: chapterIndex)
+                    if isLoadingContent && !chapter.hasReaderText {
+                        ReaderChapterLoadingView(title: "正在读取正文…")
+                    } else if !chapter.hasReaderText {
+                        ReaderChapterEmptyState(error: contentLoadError, retryAction: retryAction)
+                    } else {
+                        if let note = store.readerServerRecoveryNotes[chapter.id] {
+                            Label(note, systemImage: "arrow.triangle.2.circlepath").font(.caption)
                         }
+                        MacChapterText(document: ReaderTypographyEngine.shared.document(chapter: chapter, theme: store.readerTheme,
+                            maxImageWidth: min(820, max(1, viewport.size.width - 112)), pageHeight: viewport.size.height))
                     }
-            }
-        )
+                    ReaderChapterFooter(book: book, readingPercentage: readingPercentage)
+                }
+                .foregroundStyle(Color(hex: store.readerTheme.foregroundHex))
+                .frame(maxWidth: 820, alignment: .leading).frame(maxWidth: .infinity)
+                .padding(.horizontal, 56).padding(.vertical, 34)
+            }.id(chapter.id)
+        }
     }
 }
 
-private struct ReaderEndOfBookView: View {
-    var body: some View {
-        VStack(spacing: 12) {
-            Divider()
-                .padding(.top, 12)
-
-            VStack(spacing: 8) {
-                Image(systemName: "book.closed.fill")
-                    .font(.system(size: 28, weight: .light))
-                    .foregroundStyle(.secondary.opacity(0.5))
-
-                Text("已读完全部章节")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 28)
-        }
+private struct MacChapterText: NSViewRepresentable {
+    let document: ReaderDocument
+    final class Coordinator { var documentID: UUID? }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSTextView {
+        let text = NSTextView()
+        text.isEditable = false
+        text.isSelectable = true
+        text.drawsBackground = false
+        text.textContainer?.lineFragmentPadding = 0
+        text.textContainer?.widthTracksTextView = true
+        return text
+    }
+    func updateNSView(_ text: NSTextView, context: Context) {
+        guard context.coordinator.documentID != document.id else { return }
+        context.coordinator.documentID = document.id
+        text.textStorage?.setAttributedString(document.text)
+    }
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSTextView, context: Context) -> CGSize? {
+        guard let width = proposal.width, width > 0, let container = nsView.textContainer,
+              let manager = nsView.layoutManager else { return nil }
+        container.containerSize = CGSize(width: width, height: CGFloat.greatestFiniteMagnitude)
+        manager.ensureLayout(for: container)
+        return CGSize(width: width, height: ceil(manager.usedRect(for: container).height))
     }
 }
 #endif
@@ -387,7 +400,6 @@ private struct ReaderChapterLoadingView: View {
 
 private struct ReaderChapterEmptyState: View {
     var error: String?
-    var isReaderServerBacked: Bool
     var retryAction: () -> Void
 
     var body: some View {
@@ -404,13 +416,6 @@ private struct ReaderChapterEmptyState: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if isReaderServerBacked {
-                    Text("在家里网络时可正常读取未缓存章节；离家时请提前缓存或使用 VPN。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary.opacity(0.8))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 2)
-                }
                 Button(action: retryAction) {
                     Label("重新读取", systemImage: "arrow.clockwise")
                         .font(.subheadline.weight(.medium))
@@ -421,7 +426,7 @@ private struct ReaderChapterEmptyState: View {
             } else {
                 Text("章节尚未缓存")
                     .font(.headline.weight(.medium))
-                Text("这一章还没有下载到本机。回到家里网络后可点击右上角下载按钮缓存后续章节。")
+                Text("这一章还没有下载到本机。连接阅读服务器后可在线读取或缓存。")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -432,6 +437,7 @@ private struct ReaderChapterEmptyState: View {
     }
 }
 
+#if os(macOS)
 private struct ReaderChapterHeader: View {
     var book: Book
     var chapterIndex: Int
@@ -465,6 +471,8 @@ private struct ReaderBottomBar: View {
     var nextAction: () -> Void
     var scrubAction: (Double) -> Void
     var styleAction: () -> Void
+    var downloadAction: () -> Void
+    var canDownload: Bool
     @State private var scrubPercentage = 0.0
     @State private var isScrubbing = false
 
@@ -477,7 +485,7 @@ private struct ReaderBottomBar: View {
             HStack(spacing: 10) {
                 Button(action: previousAction) {
                     Image(systemName: "chevron.left")
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
                 }
                 .disabled(!canMoveBack)
 
@@ -501,7 +509,7 @@ private struct ReaderBottomBar: View {
 
                 Button(action: nextAction) {
                     Image(systemName: "chevron.right")
-                        .frame(width: 32, height: 32)
+                        .frame(width: 44, height: 44)
                 }
                 .disabled(!canMoveForward)
 
@@ -513,10 +521,9 @@ private struct ReaderBottomBar: View {
 
             HStack(spacing: 8) {
                 readerToolButton(title: "目录", icon: "list.bullet", action: catalogAction)
-                readerToolButton(title: "亮度", icon: "sun.max", action: {})
-                readerToolButton(title: "Aa", icon: "textformat.size", action: styleAction)
-                readerToolButton(title: "背景", icon: "circle.lefthalf.filled", action: styleAction)
-                readerToolButton(title: "更多", icon: "ellipsis", action: styleAction)
+                readerToolButton(title: "排版", icon: "textformat.size", action: styleAction)
+                readerToolButton(title: "下载", icon: "arrow.down.to.line", action: downloadAction)
+                    .disabled(!canDownload)
             }
         }
         .padding(.horizontal, 14)
@@ -571,176 +578,224 @@ private struct ReaderChapterFooter: View {
             .tint(Color(hex: store.readerTheme.foregroundHex).opacity(0.75))
     }
 }
+#endif
 
-struct ReaderBodyText: View {
-    @EnvironmentObject private var store: AppStore
-    var text: String
+#if os(iOS)
+private extension ReaderView {
+    var chapterHasContent: Bool { chapter?.hasReaderText == true }
 
-    var body: some View {
-        ReaderTextColumn(text: text)
-    }
-}
-
-private struct ReaderTextColumn: View {
-    @EnvironmentObject private var store: AppStore
-    var text: String
-
-    var body: some View {
-        let renderedParagraphs = paragraphs
-        LazyVStack(alignment: .leading, spacing: store.readerTheme.paragraphSpacing) {
-            ForEach(Array(renderedParagraphs.enumerated()), id: \.offset) { _, paragraph in
-                Text(indentedParagraph(paragraph))
-                    .readerTextStyle(theme: store.readerTheme)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-        }
-    }
-
-    private var paragraphs: [String] {
-        text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-    }
-
-    private func indentedParagraph(_ paragraph: String) -> String {
-        let indent = max(0, store.readerTheme.effectiveFirstLineIndent)
-        guard indent > 0 else { return paragraph }
-        let fullWidthSpaces = Int(indent.rounded(.down))
-        let hasHalfSpace = indent - Double(fullWidthSpaces) >= 0.5
-        return String(repeating: "\u{3000}", count: fullWidthSpaces)
-            + (hasHalfSpace ? " " : "")
-            + paragraph
-    }
-}
-
-private extension Text {
-    func readerTextStyle(theme: ReaderTheme) -> some View {
-        let fontWeight: Font.Weight = theme.isBold ? .semibold : (theme.fontDesign == .cute ? .medium : .regular)
-        let tracking = theme.fontDesign == .cute ? max(theme.effectiveCharacterSpacing, 0.4) : theme.effectiveCharacterSpacing
-        let resolvedFont: Font
-        if let customName = theme.customFontName, !customName.isEmpty {
-            resolvedFont = .custom(customName, size: theme.fontSize)
-        } else {
-            resolvedFont = .system(size: theme.fontSize, weight: fontWeight, design: theme.fontDesign.swiftUIDesign)
-        }
-        return font(resolvedFont)
-            .tracking(tracking)
-            .lineSpacing(theme.lineSpacing)
-    }
-}
-
-struct ReaderStylePanel: View {
-    @EnvironmentObject private var store: AppStore
-    @Environment(\.dismiss) private var dismiss
-
-    private func fontDisplayName(_ postScriptName: String) -> String {
-        CTFontCopyFullName(CTFontCreateWithName(postScriptName as CFString, 12, nil)) as String
-    }
-
-    private let themes: [(name: String, foreground: String, background: String)] = [
-        ("纸页", "#2A2723", "#F5EFE3"),
-        ("清晨", "#1F2A2E", "#EEF5F1"),
-        ("夜读", "#D8D2C4", "#1B1D1F"),
-        ("墨屏", "#111111", "#F7F7F7")
-    ]
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("排版") {
-                    NavigationLink {
-                        FontPickerView()
-                            .environmentObject(store)
-                    } label: {
-                        HStack {
-                            Text("字体")
-                            Spacer()
-                            Text(store.readerTheme.customFontName.map { fontDisplayName($0) } ?? store.readerTheme.fontDesign.title)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    HStack {
-                        Text("字号")
-                        Slider(value: $store.readerTheme.fontSize, in: 14...32, step: 1)
-                        Text(Int(store.readerTheme.fontSize).formatted())
-                            .monospacedDigit()
-                    }
-                    HStack {
-                        Text("行距")
-                        Slider(value: $store.readerTheme.lineSpacing, in: 2...20, step: 1)
-                        Text(Int(store.readerTheme.lineSpacing).formatted())
-                            .monospacedDigit()
-                    }
-                    HStack {
-                        Text("字距")
-                        Slider(value: $store.readerTheme.effectiveCharacterSpacing, in: 0...4, step: 0.5)
-                        Text(store.readerTheme.effectiveCharacterSpacing.formatted(.number.precision(.fractionLength(1))))
-                            .monospacedDigit()
-                    }
-                    HStack {
-                        Text("首行")
-                        Slider(value: $store.readerTheme.effectiveFirstLineIndent, in: 0...4, step: 0.5)
-                        Text("\(store.readerTheme.effectiveFirstLineIndent.formatted(.number.precision(.fractionLength(1))))字")
-                            .monospacedDigit()
-                    }
-                    HStack {
-                        Text("段距")
-                        Slider(value: $store.readerTheme.paragraphSpacing, in: 4...28, step: 1)
-                        Text(Int(store.readerTheme.paragraphSpacing).formatted())
-                            .monospacedDigit()
-                    }
-                    Toggle("加粗正文", isOn: $store.readerTheme.isBold)
-                    Button {
-                        store.readerTheme.fontSize = ReaderTheme.classic.fontSize
-                        store.readerTheme.lineSpacing = ReaderTheme.classic.lineSpacing
-                        store.readerTheme.paragraphSpacing = ReaderTheme.classic.paragraphSpacing
-                        store.readerTheme.effectiveCharacterSpacing = ReaderTheme.classic.effectiveCharacterSpacing
-                        store.readerTheme.effectiveFirstLineIndent = ReaderTheme.classic.effectiveFirstLineIndent
-                        store.readerTheme.fontDesign = ReaderTheme.classic.fontDesign
-                        store.readerTheme.isBold = ReaderTheme.classic.isBold
-                    } label: {
-                        Label("恢复默认排版", systemImage: "arrow.counterclockwise")
-                    }
-                }
-
-                Section("主题") {
-                    HStack(spacing: 12) {
-                        ForEach(themes, id: \.name) { theme in
-                            Button {
-                                store.readerTheme.name = theme.name
-                                store.readerTheme.foregroundHex = theme.foreground
-                                store.readerTheme.backgroundHex = theme.background
-                            } label: {
-                                VStack(spacing: 8) {
-                                    RoundedRectangle(cornerRadius: 8)
-                                        .fill(Color(hex: theme.background))
-                                        .overlay {
-                                            Text("Aa")
-                                                .font(.headline)
-                                                .foregroundStyle(Color(hex: theme.foreground))
-                                        }
-                                        .frame(width: 58, height: 44)
-                                    Text(theme.name)
-                                        .font(.caption)
-                                }
+    var immersiveReader: some View {
+        let currentBook = displayedBook
+        let theme = store.readerTheme
+        return GeometryReader { geo in
+            let overlay = ReaderOverlayLayout(size: geo.size, trailingSafeArea: geo.safeAreaInsets.trailing,
+                                              topSafeArea: geo.safeAreaInsets.top, bottomSafeArea: geo.safeAreaInsets.bottom)
+            let readingSize = overlay.readingSize(showsHUD: showsHUD, showsScrubber: showsScrubber)
+            let layout = ReaderViewportLayout(size: readingSize, divisions: geo.readerDivisions, mode: theme.readingMode,
+                                              dualPage: theme.effectiveDualPageWhenUnfolded, showSidebar: showsSidebar,
+                                              viewportWidth: geo.size.width)
+            ZStack(alignment: .topLeading) {
+                Color(hex: theme.backgroundHex).ignoresSafeArea()
+                ZStack {
+                    if let chapter {
+                        if let sidebar = layout.sidebar {
+                            HStack(spacing: 0) {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("章节速览").font(.headline).padding(.horizontal, 16)
+                                    catalogList.listStyle(.plain).scrollContentBackground(.hidden)
+                                }.padding(.vertical, 18)
+                                Rectangle()
+                                    .fill(.primary.opacity(0.08))
+                                    .frame(width: 0.5)
                             }
-                            .buttonStyle(.plain)
+                            .frame(width: sidebar.width, height: sidebar.height)
+                            .position(x: sidebar.midX, y: sidebar.midY)
+                            .transition(.move(edge: .leading).combined(with: .opacity))
                         }
+                        if !chapter.hasReaderText {
+                            VStack(alignment: .leading, spacing: 12) {
+                                Text(chapter.title).font(.title2)
+                                if loadingChapterIDs.contains(chapter.id) {
+                                    ReaderChapterLoadingView(title: "正在读取正文…")
+                                } else {
+                                    ReaderChapterEmptyState(error: contentLoadError, retryAction: { Task { await loadVisibleChapterIfNeeded() } })
+                                }
+                            }.padding(layout.horizontalMargin)
+                                .frame(width: layout.left.width, height: layout.left.height)
+                                .background {
+                                    if layout.wide && theme.readingMode == .scroll {
+                                        TwoFingerSidebarSurface { setSidebar($0) }
+                                    }
+                                }
+                                .position(x: layout.left.midX, y: layout.left.midY)
+                        } else {
+                            let session = location
+                            let native = ReaderNativeContext(chapter: chapter, chapterCount: currentBook.chapters.count,
+                                                             ink: UIColor(Color(hex: theme.foregroundHex)), location: session,
+                                                             record: { anchor, fraction in
+                                guard location === session, self.chapterIndex == chapter.index else { return }
+                                session.anchor = anchor
+                                session.fraction = fraction
+                                store.updateProgress(bookID: currentBook.id, chapterIndex: chapter.index,
+                                                     percentage: (Double(chapter.index) + fraction) / Double(max(1, currentBook.chapters.count)),
+                                                     scrollOffset: Double(anchor))
+                            }, turnChapter: { direction in
+                                guard location === session else { return }
+                                jump(to: chapter.index + direction, atEnd: direction < 0)
+                            },
+                                                             toggleHUD: { toggleHUD() },
+                                                             setSidebar: layout.wide && theme.readingMode == .scroll ? { setSidebar($0) } : nil)
+                            let neighbors = [chapterIndex + 1, chapterIndex - 1].compactMap { index -> Chapter? in
+                                guard currentBook.chapters.indices.contains(index) else { return nil }
+                                let adjacent = currentBook.chapters[index]
+                                return adjacent.hasReaderText ? adjacent : nil
+                            }
+                            PreparedChapterView(theme: theme, layout: layout, native: native, neighbors: neighbors)
+                                .id(chapter.id)
+                        }
+                    } else {
+                        EmptyStateView(systemImage: "text.book.closed", title: "暂无章节", subtitle: "这本书还没有下载目录或正文。")
                     }
-                    .padding(.vertical, 6)
+                }
+                .frame(width: readingSize.width, height: readingSize.height)
+                .clipped()
+                if showsHUD {
+                    ReaderOverlayViews(layout: overlay, title: currentBook.title, index: chapterIndex,
+                                       count: currentBook.chapters.count, isPDF: false,
+                                       itemTitle: { currentBook.chapters.indices.contains($0) ? currentBook.chapters[$0].title : "" },
+                                       mode: theme.readingMode, showsScrubber: $showsScrubber, isScrubbing: $isScrubbing,
+                                       interact: resetHUDTimer, close: { if let onClose { onClose() } else { dismiss() } },
+                                       catalog: { showCatalog = true }, toggleMode: toggleMode, style: { showStylePanel = true },
+                                       jump: { jump(to: $0) }, toggleSidebar: layout.wide && theme.readingMode == .scroll ? {
+                                           setSidebar(!showsSidebar)
+                                       } : nil, sidebarIsOpen: showsSidebar,
+                                       showsCacheMenu: $showCacheMenu,
+                                       cache: canCacheFollowingChapters ? { store.cacheFollowingChapters(for: currentBook, limit: 50) } : nil,
+                                       download: currentBook.novelIdentity != nil ? { showDownload = true } : nil)
                 }
             }
-            .navigationTitle("阅读样式")
-            .toolbar {
-                Button("完成") {
-                    store.save()
-                    dismiss()
-                }
+            .ignoresSafeArea(.container, edges: overlay.usesSystemRail ? .trailing : [])
+            .foregroundStyle(Color(hex: theme.foregroundHex))
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if showsHUD, let id = chapter?.id, let note = store.readerServerRecoveryNotes[id] {
+                Text(note).font(.caption).padding(8).background(.thinMaterial, in: Capsule())
             }
-            #if os(macOS)
-            .frame(width: 460, height: 430)
-            #endif
+        }
+        .preferredColorScheme(theme.backgroundHex.uppercased() == "#161719" || theme.backgroundHex.uppercased() == "#1B1D1F" ? .dark : .light)
+    }
+
+    func jump(to index: Int, atEnd: Bool = false) {
+        guard displayedBook.chapters.indices.contains(index), chapterIndex != index else { return }
+        resetHUDTimer()
+        location.capture?()
+        store.commitReadingProgress(bookID: book.id)
+        location = ReaderLocation(anchor: atEnd ? Int.max : 0)
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.15)) { chapterIndex = index }
+        showCatalog = false
+    }
+
+    func resetHUDTimer() {
+        hudInteractionToken = UUID()
+    }
+
+    func toggleHUD() {
+        location.capture?()
+        resetHUDTimer()
+        withAnimation(.easeOut(duration: 0.16)) {
+            showsHUD.toggle()
+            if !showsHUD { showsScrubber = false }
+        }
+    }
+
+    func toggleMode() {
+        location.capture?()
+        store.readerTheme.readingMode = store.readerTheme.readingMode == .paged ? .scroll : .paged
+        store.saveMetadata()
+    }
+
+    func setSidebar(_ visible: Bool) {
+        guard showsSidebar != visible else { return }
+        location.capture?()
+        if showsHUD { resetHUDTimer() }
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+            showsSidebar = visible
+        }
+    }
+
+    func checkpoint() {
+        location.capture?()
+        store.commitReadingProgress(bookID: book.id)
+        Task {
+            do { try await store.flushScheduledSave() }
+            catch { store.activityMessage = "保存失败：\(error.localizedDescription)" }
         }
     }
 }
+
+private struct PreparedChapterView: View {
+    let theme: ReaderTheme
+    let layout: ReaderViewportLayout
+    let native: ReaderNativeContext
+    let neighbors: [Chapter]
+    private struct Request: Equatable {
+        var chapter: Chapter
+        var typography: ReaderTypographyKey
+        var mode: ReaderReadingMode
+        var layout: ReaderViewportLayout
+    }
+    private struct Output: Sendable {
+        var layout: ReaderViewportLayout
+        var document: ReaderDocument
+        var pagination: ReaderPagination?
+    }
+    @State private var output: Output?
+    var body: some View {
+        let request = request(for: native.chapter)
+        let adjacentRequests = neighbors.map(self.request(for:))
+        Group {
+            if let output, let pagination = output.pagination, !pagination.pages.isEmpty {
+                NativeReaderPagedView(layout: output.layout, pagination: pagination, context: native, document: output.document)
+            } else if let output {
+                NativeReaderScrollView(document: output.document, layout: output.layout, context: native)
+                    .frame(width: output.layout.left.width, height: output.layout.left.height)
+                    .position(x: output.layout.left.midX, y: output.layout.left.midY)
+            } else {
+                ProgressView().accessibilityLabel("正在排版")
+            }
+        }
+        .task(id: request) {
+            let prepared = await Self.prepare(request, theme: theme, priority: .userInitiated)
+            guard !Task.isCancelled else { return }
+            // Sample the outgoing native viewport while it is still mounted. In particular,
+            // a scroll in progress may not have delivered a deceleration checkpoint yet.
+            if output != nil { native.location.capture?() }
+            output = prepared
+        }
+        .task(id: adjacentRequests) {
+            // Wait until a drag or a series of font changes settles before warming neighbors.
+            guard !adjacentRequests.isEmpty else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            for next in adjacentRequests {
+                guard !Task.isCancelled else { return }
+                _ = await Self.prepare(next, theme: theme, priority: .utility)
+            }
+        }
+    }
+
+    private func request(for chapter: Chapter) -> Request {
+        Request(chapter: chapter, typography: ReaderTypographyKey(theme), mode: theme.readingMode, layout: layout)
+    }
+
+    private static func prepare(_ request: Request, theme: ReaderTheme, priority: TaskPriority) async -> Output {
+        let worker = Task.detached(priority: priority) {
+            let document = ReaderTypographyEngine.shared.document(chapter: request.chapter, theme: theme,
+                                                                  maxImageWidth: request.layout.contentSize.width,
+                                                                  pageHeight: request.layout.contentSize.height)
+            let pages = request.mode == .paged ? ReaderPaginator.shared.paginate(document, pageSize: request.layout.contentSize) : nil
+            return Output(layout: request.layout, document: document, pagination: pages)
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
+    }
+}
+#endif

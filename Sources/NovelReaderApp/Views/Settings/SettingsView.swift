@@ -7,9 +7,6 @@ struct SettingsView: View {
     @State private var isBackupImporterPresented = false
     @State private var isBackupExporterPresented = false
     @State private var backupDocument = LibraryBackupDocument(data: Data())
-    @State private var autoSyncOnWiFi = true
-    @State private var syncReadingProgress = true
-    @State private var keepDownloadsInBackground = true
 
     private var enabledSourceCount: Int {
         store.sources.filter(\.isEnabled).count
@@ -17,9 +14,7 @@ struct SettingsView: View {
 
     private var fontLabel: String {
         if let custom = store.readerTheme.customFontName, !custom.isEmpty {
-            let font = CTFontCreateWithName(custom as CFString, 12, nil)
-            let full = CTFontCopyFullName(font) as String
-            return full.isEmpty ? custom : full
+            return ReaderFontLibrary.displayName(custom)
         }
         return store.readerTheme.fontDesign.title
     }
@@ -37,20 +32,12 @@ struct SettingsView: View {
                             .padding(.top, 18)
 
                         serviceSummary
+                        NavigationLink { NASView() } label: { Label("NAS 与旧版阅读服务", systemImage: "externaldrive") }
                         sourceSummary
                         readingStyleCard
                         syncCard
                         backupCard
 
-                        if let connection = primaryConnection {
-                            Button(role: .destructive) {
-                                store.deleteConnection(connection)
-                            } label: {
-                                Label("断开 \(connection.name)", systemImage: "xmark.circle")
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.bordered)
-                        }
                     }
                     .padding(.horizontal, 18)
                     .padding(.bottom, 28)
@@ -74,23 +61,24 @@ struct SettingsView: View {
     }
 
     private var serviceSummary: some View {
-        PremiumCard {
+        NavigationLink { NovelServiceSettingsView() } label: {
             PremiumRow {
                 PremiumIcon(systemName: "externaldrive.connected.to.line.below.fill", tint: AppTheme.accent)
             } content: {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(primaryConnection?.name ?? "未连接阅读服务")
+                    Text(store.novelConnection?.name ?? "go-novel-dl 阅读服务")
                         .font(.headline.weight(.semibold))
                         .foregroundStyle(AppTheme.ink)
-                    Text(primaryConnection?.baseURL.absoluteString ?? "在 NAS 页填写 IP、目录和账号密码。")
+                    Text(store.novelConnection?.baseURL.absoluteString ?? "未配置")
                         .font(.caption)
                         .foregroundStyle(AppTheme.mutedInk)
                         .lineLimit(2)
                 }
             } trailing: {
-                SmallStatusChip(title: primaryConnection?.username.isEmpty == false ? "已登录" : "未登录", tint: primaryConnection == nil ? AppTheme.mutedInk : AppTheme.success)
+                Image(systemName: "chevron.right").foregroundStyle(AppTheme.mutedInk)
             }
         }
+        .buttonStyle(.plain)
     }
 
     private var sourceSummary: some View {
@@ -123,6 +111,7 @@ struct SettingsView: View {
                 }
             }
             .buttonStyle(.plain)
+            NavigationLink { LegacySourceSearchView() } label: { Label("旧版书源搜索", systemImage: "magnifyingglass") }
         }
     }
 
@@ -184,15 +173,9 @@ struct SettingsView: View {
 
     private var syncCard: some View {
         VStack(alignment: .leading, spacing: 9) {
-            PremiumSectionLabel(title: "同步与下载")
+            PremiumSectionLabel(title: "iCloud 备份")
             PremiumCard {
                 VStack(spacing: 0) {
-                    toggleRow(title: "Wi-Fi 自动同步", icon: "wifi", isOn: $autoSyncOnWiFi)
-                    RowDivider()
-                    toggleRow(title: "同步阅读进度", icon: "icloud", isOn: $syncReadingProgress)
-                    RowDivider()
-                    toggleRow(title: "后台下载恢复", icon: "arrow.clockwise.icloud", isOn: $keepDownloadsInBackground)
-                    RowDivider()
                     HStack(spacing: 10) {
                         Button {
                             Task { await store.pushCloudSync() }
@@ -232,7 +215,10 @@ struct SettingsView: View {
                     }
                     RowDivider()
                     settingsActionRow(title: "保存当前配置", subtitle: "立即写入本地数据库", icon: "checkmark.seal") {
-                        store.save()
+                        Task {
+                            do { try await store.flushSave(); store.activityMessage = "配置已保存" }
+                            catch { store.activityMessage = "保存失败：\(error.localizedDescription)" }
+                        }
                     }
                 }
             }

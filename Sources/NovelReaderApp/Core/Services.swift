@@ -24,9 +24,46 @@ enum AppServiceError: LocalizedError {
 }
 
 struct LibraryCache {
-    var rootURL: URL {
+    static var appSupportRootURL: URL {
         let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appending(path: "NovelReaderApp/Cache", directoryHint: .isDirectory)
+            .appending(path: "NovelReaderApp", directoryHint: .isDirectory)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory
+    }
+
+    static func relativeAppSupportPath(for url: URL) -> String? {
+        guard url.isFileURL else { return nil }
+        let path = url.path
+        for marker in ["/Library/Application Support/NovelReaderApp/", "/Application Support/NovelReaderApp/", "/NovelReaderApp/"] {
+            if let range = path.range(of: marker) {
+                let relative = String(path[range.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                if !relative.isEmpty { return relative }
+            }
+        }
+        return nil
+    }
+
+    /// Re-anchors persisted sandbox file URLs after iOS relocates an app container UUID.
+    static func resolve(_ url: URL?, root: URL = appSupportRootURL, fileManager: FileManager = .default) -> URL? {
+        guard let url else { return nil }
+        guard url.isFileURL else { return url }
+        if fileManager.fileExists(atPath: url.path) { return url }
+        if let relative = relativeAppSupportPath(for: url) {
+            let candidate = root.appending(path: relative)
+            if fileManager.fileExists(atPath: candidate.path) { return candidate }
+        }
+        let name = url.lastPathComponent
+        if !name.isEmpty {
+            for folder in ["Cache", "Covers"] {
+                let direct = root.appending(path: "\(folder)/\(name)")
+                if fileManager.fileExists(atPath: direct.path) { return direct }
+            }
+        }
+        return url
+    }
+
+    var rootURL: URL {
+        let directory = Self.appSupportRootURL.appending(path: "Cache", directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         return directory
     }
@@ -36,12 +73,27 @@ struct LibraryCache {
         return rootURL.appending(path: safeName)
     }
 
+    func importDestination(for url: URL) throws -> URL {
+        // A book keeps this URL for its lifetime, including PDF page rendering.
+        let directory = rootURL.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return directory.appending(path: url.lastPathComponent)
+    }
+
     func copyLocalFile(_ url: URL) throws -> URL {
-        let destination = localURL(for: url)
-        if FileManager.default.fileExists(atPath: destination.path) {
-            try FileManager.default.removeItem(at: destination)
+        let destination = try importDestination(for: url)
+        var coordinationError: NSError?
+        var copyError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            do {
+                try FileManager.default.copyItem(at: coordinatedURL, to: destination)
+            } catch {
+                copyError = error
+            }
         }
-        try FileManager.default.copyItem(at: url, to: destination)
+        if let copyError { throw copyError }
+        if let coordinationError { throw coordinationError }
         return destination
     }
 }
@@ -1004,19 +1056,13 @@ struct WebDAVClient {
             let request = Self.authorizedRequest(url: item.url, connection: connection, method: "GET")
             let (temporaryURL, response) = try await URLSession.shared.download(for: request)
             try Self.validate(response)
-            let destination = cache.localURL(for: item.url)
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
+            let destination = try cache.importDestination(for: item.url)
             try FileManager.default.moveItem(at: temporaryURL, to: destination)
             return destination
         }
 
         if item.url.isFileURL {
-            let destination = cache.localURL(for: item.url)
-            if FileManager.default.fileExists(atPath: destination.path) {
-                try FileManager.default.removeItem(at: destination)
-            }
+            let destination = try cache.importDestination(for: item.url)
             try FileManager.default.copyItem(at: item.url, to: destination)
             return destination
         }

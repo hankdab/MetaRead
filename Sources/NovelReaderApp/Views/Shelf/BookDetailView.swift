@@ -3,9 +3,11 @@ import SwiftUI
 struct BookDetailView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
-    @State private var showReader = false
+    @State private var readerRoute: ReaderRoute?
     @State private var showDeleteConfirmation = false
-    @State private var readerInitialChapter: Int?
+    @State private var showDownload = false
+    @State private var refreshing = false
+    @State private var refreshError: String?
     var book: Book
 
     private var displayedBook: Book {
@@ -28,24 +30,29 @@ struct BookDetailView: View {
                     BookDetailHeader(book: book)
 
                     HStack(spacing: 12) {
-                        StatTile(title: "章节", value: book.chapters.count.formatted(), systemImage: "list.bullet", tint: .blue)
-                        StatTile(title: "进度", value: book.progress.percentage.formatted(.percent.precision(.fractionLength(0))), systemImage: "chart.line.uptrend.xyaxis", tint: .green)
-                        StatTile(title: "来源", value: book.sourceName, systemImage: "tray.fill", tint: .indigo)
+                        Text("\(book.chapters.count) 章")
+                        Text(book.progress.percentage.formatted(.percent.precision(.fractionLength(0))))
+                        Text(book.sourceName)
                     }
+                    .font(.subheadline).foregroundStyle(AppTheme.mutedInk)
 
                     VStack(alignment: .leading, spacing: 12) {
                         SectionTitle(title: "当前阅读", subtitle: currentChapterTitle)
                         ProgressView(value: book.progress.percentage)
                         HStack {
                             Button {
-                                readerInitialChapter = nil
-                                showReader = true
+                                readerRoute = ReaderRoute(chapterIndex: nil)
                             } label: {
                                 Label(book.status == .unread ? "开始阅读" : "继续阅读", systemImage: "book.fill")
                             }
                             .buttonStyle(.borderedProminent)
 
-                            if let localURL = book.localURL {
+                            if book.novelIdentity != nil {
+                                Button { showDownload = true } label: { Label("下载", systemImage: "arrow.down.to.line") }
+                                    .buttonStyle(.bordered)
+                            }
+
+                            if let localURL = book.resolvedLocalURL {
                                 Text(localURL.lastPathComponent)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
@@ -53,18 +60,31 @@ struct BookDetailView: View {
                             }
                         }
                     }
-                    .padding(14)
-                    .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
+                    Divider()
 
                     CacheManagementPanel(book: book)
                         .environmentObject(store)
 
-                    VStack(alignment: .leading, spacing: 10) {
-                        SectionTitle(title: "目录", subtitle: "\(book.chapters.count) 章")
-                        ForEach(book.chapters.prefix(12)) { chapter in
+                    LazyVStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            SectionTitle(title: "目录", subtitle: "\(book.chapters.count) 章")
+                            if book.novelIdentity != nil {
+                                Button {
+                                    refreshing = true
+                                    Task {
+                                        defer { refreshing = false }
+                                        do { try await store.refreshNovelBook(book) }
+                                        catch { refreshError = error.localizedDescription }
+                                    }
+                                } label: {
+                                    if refreshing { ProgressView().controlSize(.small) }
+                                    else { Image(systemName: "arrow.clockwise") }
+                                }.disabled(refreshing).accessibilityLabel("刷新目录").help("刷新目录")
+                            }
+                        }
+                        ForEach(book.chapters) { chapter in
                             Button {
-                                readerInitialChapter = chapter.index
-                                showReader = true
+                                readerRoute = ReaderRoute(chapterIndex: chapter.index)
                             } label: {
                                 HStack {
                                     Text(chapter.title)
@@ -72,7 +92,9 @@ struct BookDetailView: View {
                                     Spacer()
                                     if chapter.isDownloaded {
                                         Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(.green)
+                                            .foregroundStyle(AppTheme.mutedInk)
+                                    } else if chapter.isLocked == true {
+                                        Image(systemName: "lock").foregroundStyle(.secondary)
                                     }
                                 }
                             }
@@ -85,8 +107,13 @@ struct BookDetailView: View {
                 }
                 .padding(24)
                 .frame(maxWidth: 920, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
             .navigationTitle("书籍详情")
+            .sheet(isPresented: $showDownload) { NovelDownloadSheet(book: displayedBook) }
+            .alert("刷新失败", isPresented: Binding(get: { refreshError != nil }, set: { if !$0 { refreshError = nil } })) {
+                Button("好") { refreshError = nil }
+            } message: { Text(refreshError ?? "") }
             .toolbar {
                 ToolbarItemGroup {
                     Button(role: .destructive) {
@@ -112,18 +139,25 @@ struct BookDetailView: View {
                 Text("这会从书架移除该书和相关下载任务。")
             }
             #if os(macOS)
-            .sheet(isPresented: $showReader) {
-                ReaderView(book: book, initialChapterIndex: readerInitialChapter)
+            .sheet(item: $readerRoute) { route in
+                ReaderView(book: displayedBook, initialChapterIndex: route.chapterIndex)
                     .environmentObject(store)
+                    .id(route.id)
                     .frame(minWidth: 800, idealWidth: 1100, minHeight: 650, idealHeight: 850)
             }
             #else
-            .fullScreenCover(isPresented: $showReader) {
-                ReaderView(book: book, initialChapterIndex: readerInitialChapter)
+            .fullScreenCover(item: $readerRoute) { route in
+                ReaderView(book: displayedBook, initialChapterIndex: route.chapterIndex)
                     .environmentObject(store)
+                    .id(route.id)
             }
             #endif
         }
+    }
+
+    private struct ReaderRoute: Identifiable {
+        let id = UUID()
+        let chapterIndex: Int?
     }
 }
 
@@ -136,22 +170,14 @@ struct CacheManagementPanel: View {
         VStack(alignment: .leading, spacing: 12) {
             SectionTitle(title: "缓存", subtitle: cacheSubtitle)
             HStack(spacing: 10) {
-                StatusBadge(title: book.localURL == nil ? "无本地文件" : "本地已缓存", color: book.localURL == nil ? .secondary : .green)
-                StatusBadge(title: downloadedChapterText, color: .blue)
-                if followingCacheableCount > 0 {
-                    StatusBadge(title: "待缓存 \(followingCacheableCount) 章", color: .orange)
-                }
+                Text(downloadedChapterText).font(.subheadline).foregroundStyle(.secondary)
                 Spacer()
-                if book.localURL != nil {
+                if book.localURL != nil || (book.novelIdentity != nil && book.chapters.contains(where: \.isDownloaded)) {
                     Button(role: .destructive) {
                         showClearCacheConfirmation = true
                     } label: {
                         Label("清除", systemImage: "trash")
                     }
-                } else if book.format == .web {
-                    Label("可从书源重新下载", systemImage: "arrow.down.circle")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -168,8 +194,6 @@ struct CacheManagementPanel: View {
                 }
             }
         }
-        .padding(14)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 8))
         .confirmationDialog("清除缓存？", isPresented: $showClearCacheConfirmation, titleVisibility: .visible) {
             Button("清除缓存", role: .destructive) {
                 store.clearLocalCache(for: book)
@@ -201,7 +225,7 @@ struct CacheManagementPanel: View {
 
     private var shouldShowChapterCacheActions: Bool {
         guard book.format == .web, !book.chapters.isEmpty else { return false }
-        return book.isReaderServerBacked == true || book.chapters.contains { $0.url != nil }
+        return book.novelIdentity != nil || book.isReaderServerBacked == true || book.chapters.contains { $0.url != nil }
     }
 
     @ViewBuilder
@@ -226,10 +250,11 @@ struct CacheManagementPanel: View {
 
 struct BookDetailHeader: View {
     var book: Book
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone {
+        if horizontalSizeClass == .compact {
             VStack(alignment: .leading, spacing: 16) {
                 BookCoverView(book: book)
                     .frame(width: 150)
@@ -259,7 +284,7 @@ struct BookDetailHeader: View {
                 StatusBadge(title: book.status.title, color: book.status.tint)
             }
             Text(book.title)
-                .font(.largeTitle.weight(.semibold))
+                .font(.title2.weight(.semibold))
                 .lineLimit(3)
                 .minimumScaleFactor(0.72)
             Text(book.author)

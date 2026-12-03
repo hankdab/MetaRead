@@ -16,7 +16,10 @@ let package = Package(
         .executableTarget(
             name: "NovelReaderApp",
             resources: [
-                .process("Resources")
+                .process("Resources/Assets.xcassets"),
+                .process("Resources/Fonts"),
+                .copy("Resources/LaunchScreen.storyboard"),
+                .copy("Resources/README.txt")
             ]
         ),
         .testTarget(

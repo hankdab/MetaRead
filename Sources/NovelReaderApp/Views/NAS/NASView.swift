@@ -130,6 +130,10 @@ struct NASView: View {
                         Button {
                             if connection.kind == .readerServer {
                                 Task { await store.syncReaderServerShelfToLocal() }
+                            } else if connection.kind == .goNovel {
+                                store.selectNovelConnection(connection.id)
+                                Task { await store.refreshNovelSites() }
+                                selectedConnection = connection
                             } else {
                                 Task { await store.browseNAS(connection) }
                                 selectedConnection = connection
@@ -293,7 +297,9 @@ struct NASView: View {
 
     @ViewBuilder
     private func destination(for connection: NASConnection) -> some View {
-        if connection.kind == .readerServer {
+        if connection.kind == .goNovel {
+            NovelServiceSettingsView()
+        } else if connection.kind == .readerServer {
             ReaderServerView(connection: connection)
                 .id(connection.id)
         } else {
@@ -392,20 +398,31 @@ struct ReaderServerView: View {
 
     var body: some View {
         AppScreen {
-            VStack(spacing: 12) {
-                header
-                ReaderServerWebContainer(model: webModel)
-                    .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .stroke(AppTheme.hairline, lineWidth: 1)
-                    )
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            VStack(spacing: 0) {
+                readerChrome
+
+                ZStack(alignment: .top) {
+                    ReaderServerWebContainer(model: webModel)
+                        .background(AppTheme.elevatedSurface)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    if webModel.isLoading {
+                        ProgressView(value: 0.68)
+                            .progressViewStyle(.linear)
+                            .tint(AppTheme.accent)
+                            .frame(height: 2)
+                            .transition(.opacity)
+                    }
+
+                    if let lastError = webModel.lastError {
+                        ReaderServerFailureView(message: lastError) {
+                            webModel.reload()
+                        }
+                        .padding(24)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
             }
-            .padding(.horizontal, 18)
-            .padding(.top, 18)
-            .padding(.bottom, 18)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .navigationTitle(connection.name)
@@ -445,41 +462,47 @@ struct ReaderServerView: View {
         }
     }
 
-    private var header: some View {
-        PremiumCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .top, spacing: 12) {
-                    PremiumIcon(systemName: "books.vertical.fill", tint: AppTheme.accent)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 8) {
-                            Text(webModel.pageTitle.isEmpty ? connection.name : webModel.pageTitle)
-                                .font(.headline.weight(.semibold))
-                                .foregroundStyle(AppTheme.ink)
-                                .lineLimit(1)
-                            SmallStatusChip(title: webModel.isLoading ? "载入中" : "Web", tint: webModel.isLoading ? .orange : AppTheme.success)
-                        }
-                        Text(connection.baseURL.absoluteString)
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.mutedInk)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                }
+    private var readerChrome: some View {
+        HStack(spacing: 12) {
+            PremiumIcon(systemName: "books.vertical.fill", tint: AppTheme.accent)
 
-                if store.isReaderServerSyncing {
-                    ProgressView(value: 0.62)
-                        .tint(AppTheme.accent)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(webModel.pageTitle.isEmpty ? connection.name : webModel.pageTitle)
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(AppTheme.ink)
+                        .lineLimit(1)
+                    SmallStatusChip(title: webModel.isLoading ? "载入中" : "Web", tint: webModel.isLoading ? .orange : AppTheme.success)
                 }
-
-                Button {
-                    Task { await store.syncReaderServerShelfToLocal() }
-                } label: {
-                    Label("同步 Reader 书架到本机", systemImage: "square.and.arrow.down")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(store.isReaderServerSyncing)
+                Text(connection.baseURL.absoluteString)
+                    .font(.caption)
+                    .foregroundStyle(AppTheme.mutedInk)
+                    .lineLimit(1)
             }
+
+            Spacer(minLength: 12)
+
+            Button {
+                Task { await store.syncReaderServerShelfToLocal() }
+            } label: {
+                if store.isReaderServerSyncing {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(width: 34, height: 34)
+                } else {
+                    Label("同步", systemImage: "arrow.triangle.2.circlepath")
+                }
+            }
+            .buttonStyle(.bordered)
+            .disabled(store.isReaderServerSyncing)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(AppTheme.surface)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(AppTheme.hairline)
+                .frame(height: 1)
         }
     }
 
@@ -499,6 +522,7 @@ final class ReaderServerWebModel: NSObject, ObservableObject {
     @Published var isLoading = false
     @Published var canGoBack = false
     @Published var canGoForward = false
+    @Published var lastError: String?
 
     override init() {
         let configuration = WKWebViewConfiguration()
@@ -521,6 +545,7 @@ final class ReaderServerWebModel: NSObject, ObservableObject {
             updateState()
             return
         }
+        lastError = nil
         webView.load(URLRequest(url: url, timeoutInterval: 12))
         updateState()
     }
@@ -538,6 +563,7 @@ final class ReaderServerWebModel: NSObject, ObservableObject {
     }
 
     func reload() {
+        lastError = nil
         webView.reload()
         updateState()
     }
@@ -553,6 +579,7 @@ final class ReaderServerWebModel: NSObject, ObservableObject {
 extension ReaderServerWebModel: WKNavigationDelegate {
     nonisolated func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
+            self?.lastError = nil
             self?.isLoading = true
             self?.updateState()
         }
@@ -566,20 +593,55 @@ extension ReaderServerWebModel: WKNavigationDelegate {
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
+            self?.lastError = nil
             self?.updateState()
         }
     }
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         Task { @MainActor [weak self] in
+            self?.lastError = error.localizedDescription
             self?.updateState()
         }
     }
 
     nonisolated func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         Task { @MainActor [weak self] in
+            self?.lastError = error.localizedDescription
             self?.updateState()
         }
+    }
+}
+
+private struct ReaderServerFailureView: View {
+    let message: String
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "wifi.exclamationmark")
+                .font(.system(size: 34, weight: .medium))
+                .foregroundStyle(AppTheme.accent)
+            Text("阅读服务器暂时不可达")
+                .font(.headline.weight(.semibold))
+                .foregroundStyle(AppTheme.ink)
+            Text(message)
+                .font(.callout)
+                .foregroundStyle(AppTheme.mutedInk)
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+            Button {
+                retry()
+            } label: {
+                Label("重试", systemImage: "arrow.clockwise")
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(AppTheme.accent)
+        }
+        .padding(22)
+        .frame(maxWidth: 360)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .shadow(color: .black.opacity(0.08), radius: 18, y: 10)
     }
 }
 
@@ -798,7 +860,7 @@ struct NASFileList: View {
                 EmptyStateView(
                     systemImage: "folder",
                     title: "目录为空",
-                    subtitle: "刷新目录，或在 NAS 上放入 TXT/EPUB 文件。"
+                    subtitle: "刷新目录，或在 NAS 上放入 TXT、EPUB 或 PDF 文件。"
                 )
                 .frame(minHeight: 320)
             }
@@ -937,7 +999,7 @@ struct NASConnectionEditorView: View {
         guard !cleanHost.isEmpty else { return nil }
         let scheme: String
         switch kind {
-        case .readerServer:
+        case .readerServer, .goNovel:
             scheme = usesHTTPS ? "https" : "http"
         case .webDAV:
             scheme = usesHTTPS ? "https" : "http"
@@ -978,7 +1040,7 @@ struct NASConnectionEditorView: View {
 
                 if usesFullURL {
                     Section("完整地址") {
-                        TextField("URL", text: $fullURL, prompt: Text("http://192.168.31.205:4396/"))
+                        TextField("URL", text: $fullURL, prompt: Text("http://192.168.1.100:4396/"))
                             .textContentType(.URL)
                             #if os(iOS)
                             .keyboardType(.URL)
@@ -1003,7 +1065,7 @@ struct NASConnectionEditorView: View {
                             .textInputAutocapitalization(.never)
                             #endif
                             .autocorrectionDisabled()
-                        if kind == .webDAV || kind == .readerServer {
+                        if kind == .webDAV || kind == .readerServer || kind == .goNovel {
                             Toggle("HTTPS", isOn: $usesHTTPS)
                         }
                     }
@@ -1028,7 +1090,7 @@ struct NASConnectionEditorView: View {
                         Label("会在 App 内打开 Reader Web。外出访问请把地址改成 VPN、Tailscale 或 HTTPS 域名。", systemImage: "info.circle")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
-                    } else if kind != .webDAV {
+                    } else if kind != .webDAV && kind != .goNovel {
                         Label("当前文件管理器先支持 WebDAV。SMB/SFTP 会保存连接配置，后续接入原生协议库后可直接复用。", systemImage: "info.circle")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
@@ -1058,6 +1120,7 @@ struct NASConnectionEditorView: View {
 
     private var defaultPortText: String {
         switch kind {
+        case .goNovel: "4397"
         case .readerServer: "4396"
         case .webDAV: usesHTTPS ? "5006" : "5005"
         case .smb: "445"
@@ -1067,6 +1130,7 @@ struct NASConnectionEditorView: View {
 
     private var pathPrompt: String {
         switch kind {
+        case .goNovel: "/novel"
         case .readerServer: "/"
         case .webDAV: "/books/"
         case .smb, .sftp: "/"
@@ -1106,6 +1170,9 @@ struct NASConnectionEditorView: View {
 
     private func applyDefaults(for kind: NASKind) {
         switch kind {
+        case .goNovel:
+            port = "4397"
+            path = "/novel"
         case .readerServer:
             if port.isEmpty || port == "5005" || port == "5006" || port == "445" || port == "22" {
                 port = "4396"
@@ -1136,7 +1203,7 @@ struct NASConnectionEditorView: View {
 
     private static func parse(_ connection: NASConnection?) -> (host: String, port: String, path: String, usesHTTPS: Bool) {
         guard let url = connection?.baseURL else {
-            return ("192.168.31.205", "4396", "/", false)
+            return ("192.168.1.100", "4396", "/", false)
         }
         let port = url.port.map(String.init) ?? ""
         return (

@@ -22,7 +22,7 @@ final class TVShelfViewModel: ObservableObject {
     }
 
     private static let serverAddressKey = "tv.reader.server.address"
-    private static let defaultServerAddress = "http://192.168.31.205:4396/"
+    private static let defaultServerAddress = "http://192.168.1.100:4396/"
 
     init() {
         serverAddress = UserDefaults.standard.string(forKey: Self.serverAddressKey) ?? Self.defaultServerAddress
@@ -166,7 +166,7 @@ struct TVRootView: View {
                     NavigationLink {
                         TVBookDetailView(book: book, client: try? viewModel.client)
                     } label: {
-                        TVBookCard(book: book, baseURL: (try? viewModel.client.baseURL) ?? URL(string: "http://192.168.31.205:4396/")!)
+                        TVBookCard(book: book, baseURL: (try? viewModel.client.baseURL) ?? URL(string: "http://192.168.1.100:4396/")!)
                     }
                     .buttonStyle(.plain)
                 }
@@ -299,7 +299,7 @@ private struct TVServerSettingsView: View {
         NavigationStack {
             Form {
                 Section("阅读服务器") {
-                    TextField("http://192.168.31.205:4396/", text: $serverAddress)
+                    TextField("http://192.168.1.100:4396/", text: $serverAddress)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 }
@@ -377,7 +377,7 @@ struct TVBookDetailView: View {
 
     private var detailHeader: some View {
         HStack(alignment: .top, spacing: 44) {
-            TVBookCard(book: viewModel.book, baseURL: viewModel.client?.baseURL ?? URL(string: "http://192.168.31.205:4396/")!)
+            TVBookCard(book: viewModel.book, baseURL: viewModel.client?.baseURL ?? URL(string: "http://192.168.1.100:4396/")!)
 
             VStack(alignment: .leading, spacing: 18) {
                 Text(viewModel.book.name)
@@ -411,6 +411,7 @@ struct TVBookDetailView: View {
                             initialIndex: viewModel.book.durChapterIndex ?? 0,
                             client: client
                         )
+                        .id("\(viewModel.book.id)-continue-\(viewModel.book.durChapterIndex ?? 0)")
                     } label: {
                         Label("继续阅读", systemImage: "book.fill")
                     }
@@ -453,6 +454,7 @@ struct TVBookDetailView: View {
                                     initialIndex: chapter.chapterIndex,
                                     client: client
                                 )
+                                .id("\(viewModel.book.id)-chapter-\(chapter.chapterIndex)")
                             } label: {
                                 Text(chapter.title)
                                     .font(.system(size: 22, weight: .medium))

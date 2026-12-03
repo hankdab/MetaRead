@@ -19,17 +19,14 @@ struct DownloadsView: View {
                         PageHeader(title: "下载", subtitle: store.downloads.isEmpty ? "没有下载任务" : "共 \(store.downloads.count) 个任务")
                             .padding(.top, 18)
 
-                        HStack(spacing: 10) {
-                            StatTile(title: "全部任务", value: store.downloads.count.formatted(), systemImage: "tray.full.fill", tint: AppTheme.accent)
-                            StatTile(title: "进行中", value: runningCount.formatted(), systemImage: "arrow.down.circle.fill", tint: .orange)
-                            StatTile(title: "失败", value: failedCount.formatted(), systemImage: "exclamationmark.triangle.fill", tint: AppTheme.destructive)
-                        }
+                        HStack(spacing: 18) {
+                            Text("进行中 \(runningCount)")
+                            Text("失败 \(failedCount)")
+                        }.font(.subheadline).foregroundStyle(.secondary)
 
                         if store.downloads.isEmpty {
-                            PremiumCard {
-                                EmptyStateView(systemImage: "arrow.down.circle", title: "没有下载任务", subtitle: "从书源加入书籍或从 NAS 缓存文件后，任务会显示在这里。")
-                                    .frame(minHeight: 360)
-                            }
+                            ContentUnavailableView("没有下载任务", systemImage: "arrow.down.circle")
+                                .frame(minHeight: 360)
                         } else {
                             LazyVStack(spacing: 10) {
                                 ForEach(store.downloads) { task in
@@ -57,6 +54,7 @@ struct DownloadsView: View {
                     } label: {
                         Label("清理", systemImage: "checkmark.circle")
                     }
+                    .disabled(!store.downloads.contains { $0.state == .finished && $0.localURL == nil })
                 }
             }
         }
@@ -85,9 +83,9 @@ struct DownloadTaskRow: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                     HStack(spacing: 6) {
-                        StatusBadge(title: task.kind.title, color: .indigo)
+                        Text(task.novelRequest?.target.title ?? task.kind.title).font(.caption).foregroundStyle(.secondary)
                         if let chapterIndex = task.chapterIndex {
-                            StatusBadge(title: "第 \(chapterIndex + 1) 章", color: .blue)
+                            Text("第 \(chapterIndex + 1) 章").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
@@ -100,10 +98,8 @@ struct DownloadTaskRow: View {
             HStack {
                 switch task.state {
                 case .running:
-                    Button {
-                        store.pauseDownload(task)
-                    } label: {
-                        Label("暂停", systemImage: "pause.fill")
+                    if task.novelRequest == nil || task.novelRequest?.target == .device {
+                        Button { store.pauseDownload(task) } label: { Label("暂停", systemImage: "pause.fill") }
                     }
                 case .paused, .queued:
                     Button {
@@ -119,7 +115,10 @@ struct DownloadTaskRow: View {
                     }
                 case .finished:
                     Label("完成", systemImage: "checkmark.circle.fill")
-                        .foregroundStyle(.green)
+                        .foregroundStyle(AppTheme.success)
+                }
+                if let url = task.resolvedLocalURL, FileManager.default.fileExists(atPath: url.path) {
+                    ShareLink(item: url) { Label("导出", systemImage: "square.and.arrow.up") }
                 }
                 Spacer()
                 Text(task.progress.formatted(.percent.precision(.fractionLength(0))))
@@ -134,7 +133,6 @@ struct DownloadTaskRow: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .stroke(AppTheme.hairline, lineWidth: 1)
         )
-        .shadow(color: .black.opacity(0.035), radius: 16, x: 0, y: 8)
         .animation(.easeInOut(duration: 0.25), value: task.state)
         .animation(.easeInOut(duration: 0.25), value: task.progress)
     }
