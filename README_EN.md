@@ -1,12 +1,12 @@
 # MetaRead (元阅)
 
 <p align="center">
-  <b>A native Apple-platform novel reader</b><br/>
-  iOS · iPadOS · macOS
+  <b>An open-source reader for your personal library</b><br/>
+  iOS · iPadOS · macOS · tvOS · Android · HarmonyOS
 </p>
 
 <p align="center">
-  <a href="#features">Features</a> •
+  <a href="#apple-platform-features">Features</a> •
   <a href="#getting-started">Getting Started</a> •
   <a href="#acknowledgements">Acknowledgements</a> •
   <a href="#license">License</a>
@@ -20,11 +20,15 @@
 
 ## About
 
-**MetaRead (元阅)** is a private novel reader for iOS, iPadOS, and macOS. It connects to a [Legado Reader Server](https://github.com/hectorqin/reader) to sync your bookshelf, and also supports local TXT/EPUB import, WebDAV NAS browsing, and configurable book sources.
+**MetaRead (元阅)** derives each book's spine from its cover. Tap a cover or the book icon to resume reading. The icon fills with white as you read. The native iPhone, iPad and Mac apps support local TXT, EPUB and PDF files, [Legado Reader Server](https://github.com/hectorqin/reader), WebDAV and configurable book sources. Apple TV has its own server client.
+
+The [Android](./Android/YuanYueAndroid/README.md) and [HarmonyOS](./HarmonyOS/YuanYueHarmony/README.md) phone apps share an [offline reader](./MobileReader/README.md) for TXT and EPUB files. Each device keeps its own reading progress. You can configure your own server in a separate view.
+
+Source code is available here for mainland China. The iOS app is also on the [App Store](https://apps.apple.com/app/id6766032127) in supported regions.
 
 This project's server API protocol is inspired by **[hectorqin/reader](https://github.com/hectorqin/reader)** (Legado Reader Server). Special thanks to that project and its community.
 
-## Features
+## Apple platform features
 
 - **Immersive Reading** — Adjustable font size, line height, paragraph spacing, bold weight, and multiple themes
 - **Reader Server Sync** — Connect to a Legado server to auto-sync your bookshelf
@@ -37,11 +41,15 @@ This project's server API protocol is inspired by **[hectorqin/reader](https://g
 
 ## Getting Started
 
-### Requirements
+### Android and HarmonyOS phones
 
-- Xcode 15+
+Run `python3 MobileReader/prepare.py` from the repository root after cloning. This stages the shared files and creates an unsigned HarmonyOS build profile if one does not exist. For Android, use SDK 35, a full JDK 17 or 21 and Gradle 8.9. For HarmonyOS, use DevEco Studio and your own signing configuration for physical devices. See the [build and test guide](./MobileReader/README.md).
+
+### Apple requirements
+
+- Xcode with your own development team for device builds
 - iOS 17+ / macOS 14+
-- Swift 5.9+
+- Swift 6.2+ for the Swift package
 
 ### Build & Run
 
@@ -49,6 +57,7 @@ This project's server API protocol is inspired by **[hectorqin/reader](https://g
 git clone https://github.com/hankdab/MetaRead.git
 cd MetaRead
 swift build
+swift test
 
 # Or open in Xcode
 open NovelReader.xcodeproj
@@ -84,4 +93,4 @@ Sources/NovelReaderApp
 
 ## License
 
-This project is licensed under the [MIT License](./LICENSE).
+Project code is licensed under the [MIT License](./LICENSE). The bundled [fonts](./Sources/NovelReaderApp/Resources/Fonts/README.md) use SIL OFL 1.1. The phone reader includes the [MIT notice for fflate](./MobileReader/web/vendor/fflate.LICENSE).

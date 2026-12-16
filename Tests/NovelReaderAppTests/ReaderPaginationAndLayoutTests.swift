@@ -125,8 +125,8 @@ final class ReaderPaginationAndLayoutTests: XCTestCase {
             else { XCTAssertEqual(spine, fold) }
         }
         XCTAssertNil(ReaderViewportLayout(size: size, dualPage: false).right)
-        let shelf = ShelfArcViewport(size: size)
-        XCTAssertTrue(shelf.separatePane)
+        let shelf = ShelfViewport(size: size)
+        XCTAssertFalse(shelf.stackedPanes)
         XCTAssertGreaterThan(shelf.details.width, size.width * 0.5)
     }
 
@@ -163,11 +163,33 @@ final class ReaderPaginationAndLayoutTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: url) }
         let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aX8AAAAASUVORK5CYII="))
         try png.write(to: url)
-        let decoded = await BookCoverImageCache.shared.image(for: url)
+        let decoded = await BookCoverImageCache.shared.asset(for: url)
         let original = try XCTUnwrap(decoded)
+        XCTAssertNotNil(original.artwork)
         try FileManager.default.removeItem(at: url)
-        let cached = await BookCoverImageCache.shared.image(for: url)
+        let cached = await BookCoverImageCache.shared.asset(for: url)
         XCTAssertTrue(original === cached)
+        XCTAssertTrue(original.image === cached?.image)
+    }
+
+    @MainActor
+    func testReplacedCoverRefreshesBothFacesAndDropsBrokenImages() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: "\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let png = try XCTUnwrap(Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aX8AAAAASUVORK5CYII="))
+        try png.write(to: url)
+        let cache = BookCoverImageCache.shared
+        let first = await cache.asset(for: url)
+        let original = try XCTUnwrap(first)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1234)], ofItemAtPath: url.path)
+        let second = await cache.asset(for: url)
+        let refreshed = try XCTUnwrap(second)
+        XCTAssertTrue(original.image !== refreshed.image)
+        XCTAssertTrue(original.artwork?.strip !== refreshed.artwork?.strip)
+        try Data("invalid cover".utf8).write(to: url, options: .atomic)
+        let invalid = await cache.asset(for: url)
+        XCTAssertNil(invalid)
+        XCTAssertNil(cache.cachedAsset(for: url))
     }
 
     @MainActor

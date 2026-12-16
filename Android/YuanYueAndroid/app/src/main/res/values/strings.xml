@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">元阅</string>
+    <string name="server_address_hint">请输入阅读服务器地址</string>
+</resources>

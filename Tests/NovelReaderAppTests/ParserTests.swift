@@ -380,34 +380,30 @@ final class PDFAndEPUBUpgradeTests: XCTestCase {
     private func makePDF(pages: Int, withOutline: Bool) throws -> URL {
         let url = try temporaryDirectory().appending(path: "样书.pdf")
         var box = CGRect(x: 0, y: 0, width: 200, height: 320)
-        let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, nil))
+        let metadata = [kCGPDFContextTitle: "PDF 样书", kCGPDFContextAuthor: "原作者"] as CFDictionary
+        let context = try XCTUnwrap(CGContext(url as CFURL, mediaBox: &box, withOutline ? metadata : nil))
         for _ in 0..<pages {
             context.beginPDFPage(nil)
             context.fill(CGRect(x: 10, y: 10, width: 30, height: 30))
             context.endPDFPage()
         }
-        context.closePDF()
         if withOutline {
-            let doc = try XCTUnwrap(PDFDocument(url: url))
-            doc.documentAttributes = [PDFDocumentAttribute.titleAttribute: "PDF 样书", PDFDocumentAttribute.authorAttribute: "原作者"]
-            let root = PDFOutline(), first = PDFOutline(), nested = PDFOutline()
-            first.label = "第一部"
-            nested.label = "附录"
-            first.destination = PDFDestination(page: try XCTUnwrap(doc.page(at: 0)), at: .zero)
-            nested.destination = PDFDestination(page: try XCTUnwrap(doc.page(at: pages - 1)), at: .zero)
-            root.insertChild(first, at: 0)
-            first.insertChild(nested, at: 0)
-            doc.outlineRoot = root
-            let output = url.deletingLastPathComponent().appending(path: "outline.pdf")
-            XCTAssertTrue(doc.write(to: output))
-            return output
+            // Write the outline with the pages. Core Graphics uses one-based destinations.
+            let nested: [CFString: Any] = [kCGPDFOutlineTitle: "附录", kCGPDFOutlineDestination: pages]
+            let first: [CFString: Any] = [
+                kCGPDFOutlineTitle: "第一部", kCGPDFOutlineDestination: 1, kCGPDFOutlineChildren: [nested]
+            ]
+            CGPDFContextSetOutline(context, [kCGPDFOutlineChildren: [first]] as CFDictionary)
         }
+        context.closePDF()
         return url
     }
 
     @MainActor
     func testPDFMetadataNestedOutlineCoverAndOfflineProgress() throws {
         let url = try makePDF(pages: 4, withOutline: true)
+        let fixture = try XCTUnwrap(PDFDocument(url: url))
+        XCTAssertEqual(fixture.outlineRoot?.child(at: 0)?.child(at: 0)?.label, "附录")
         var book = try PDFBookParser().parse(url: url, author: "导入", sourceName: "NAS")
         let cover = try XCTUnwrap(book.coverImageURL)
         defer { try? FileManager.default.removeItem(at: cover) }

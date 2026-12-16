@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>书架</title>
+  <link rel="stylesheet" href="shelf.css">
+  <script defer src="vendor/fflate.js"></script>
+  <script defer src="import.js"></script>
+  <script defer src="library.js"></script>
+  <script defer src="jacket.js"></script>
+  <script defer src="shelf.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+<svg class="defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7.3"/><path d="m16 16 5 5"/></symbol>
+  <symbol id="shelves" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 4q0-1 1-1h2q1 0 1 1v16q0 1-1 1H3q-1 0-1-1zM7.5 7q0-1 1-1H12q1 0 1 1v13q0 1-1 1H8.5q-1 0-1-1zm1.4 2v1.5h2.7V9zm0 8v1.5h2.7V17zM14 3q0-1 1-1l2.8-.4q1-.1 1.2.9l3 17q.2 1-1 1.1l-3 .4q-1 .1-1.1-.9z" fill-rule="evenodd"/></symbol>
+  <symbol id="server" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="7" rx="2.3"/><rect x="2.5" y="13.5" width="19" height="7" rx="2.3"/><path d="M6 7h.5M6 17h.5M14 7h4m-4 10h4"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m8 12 3 3 5-6"/></symbol>
+  <symbol id="toc" viewBox="0 0 24 24"><path d="M8 5h13M8 12h13M8 19h13M3 5h.4M3 12h.4M3 19h.4"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+<main id="home">
+  <div class="filters" role="group" aria-label="阅读状态">
+    <button aria-pressed="true">全部</button><button aria-pressed="false">在读</button>
+    <button aria-pressed="false">未读</button><button aria-pressed="false">已读</button>
+  </div>
+  <section id="stage" aria-label="书架" hidden>
+    <div id="gallery"></div>
+    <div id="details">
+      <div class="heading">
+        <button id="prev" aria-label="上一本"><svg class="left"><use href="#arrow"/></svg></button>
+        <div class="titleline" aria-live="polite"><h1 id="title"></h1><div id="byline"></div></div>
+        <button id="next" aria-label="下一本"><svg><use href="#arrow"/></svg></button>
+      </div>
+      <div class="location"><span id="chapter"></span>·<span id="percent"></span><svg aria-label="已离线"><use href="#check"/></svg></div>
+      <div class="actions">
+        <button id="read" aria-label="开始阅读">
+          <svg viewBox="0 0 36 28" id="progress" aria-hidden="true">
+            <defs><linearGradient id="ink"><stop id="white" stop-color="white"/><stop id="black" stop-color="black"/></linearGradient></defs>
+            <path fill="url(#ink)" stroke="none" d="M1 4Q8-1 16.9 4V26Q9 21 1 26ZM19.1 4Q28-1 35 4V26Q26 21 19.1 26Z"/>
+          </svg>
+        </button>
+        <button id="more" aria-label="书籍操作"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><circle cx="4" cy="12" r="2.1"/><circle cx="12" cy="12" r="2.1"/><circle cx="20" cy="12" r="2.1"/></svg></button>
+      </div>
+      <button id="synopsis" hidden></button>
+    </div>
+  </section>
+  <section id="empty" hidden>
+    <svg class="still" viewBox="0 0 258 206" aria-hidden="true">
+      <defs>
+        <linearGradient id="cloth"><stop stop-color="#122e38"/><stop offset=".065" stop-color="#376266"/><stop offset=".19" stop-color="#17464c"/><stop offset="1" stop-color="#103b40"/></linearGradient>
+        <linearGradient id="stone"><stop stop-color="#ac9d80"/><stop offset=".1" stop-color="#fff4d8"/><stop offset=".35" stop-color="#ebdebe"/><stop offset="1" stop-color="#d0bd9c"/></linearGradient>
+        <clipPath id="board"><rect x="102" y="21" width="104" height="155" rx="2"/></clipPath>
+      </defs>
+      <ellipse cx="131" cy="180" rx="96" ry="3.6" fill="#382f24" opacity=".1"/>
+      <rect x="42" y="44" width="21" height="134" rx="2" fill="url(#stone)"/>
+      <rect x="65" y="27" width="24" height="151" rx="2" fill="url(#cloth)"/>
+      <path stroke="#dbb97b" stroke-width="1.2" d="M69 38h16M69 41h16M69 162h16M69 165h16"/>
+      <circle cx="77" cy="60" r="3" fill="#ecb769"/><circle cx="52" cy="59" r="2.5" fill="#ac4936"/>
+      <g transform="rotate(-5 154 99)">
+        <g clip-path="url(#board)">
+          <rect x="102" y="21" width="104" height="155" fill="#eddcbb"/>
+          <circle cx="164" cy="73" r="19" fill="#c45b3c"/>
+          <path fill="#98ac9c" d="M92 110Q117 88 141 100T220 75V190H92Z"/>
+          <path fill="#4e7973" d="M90 102Q115 100 154 118T224 103V184H90Z"/>
+          <path fill="#1b494c" d="M95 146Q149 107 211 138V180H95Z"/>
+          <path stroke="#f3e2bc" d="M130 148h43m-38 4h22m-6 4h29m-41 5h31"/>
+          <path stroke="#5e482a" opacity=".19" stroke-width="6" d="M105 21v158"/>
+          <path stroke="#fff" opacity=".38" d="M109 21v158"/>
+        </g>
+      </g>
+    </svg>
+    <h1 id="emptyTitle">从一本书开始</h1>
+    <p id="hint">导入手机里的 TXT 或 EPUB</p>
+    <button class="primary" id="first">导入书籍</button>
+    <a class="serverLink" href="yuanyue://server">连接阅读服务器</a>
+  </section>
+  <nav aria-label="书架工具">
+    <button aria-label="书架" id="shelfHome" aria-current="page"><svg><use href="#shelves"/></svg></button>
+    <button aria-label="搜索书架" id="find"><svg><use href="#search"/></svg></button>
+    <button aria-label="导入书籍" id="add"><svg><use href="#plus"/></svg></button>
+    <a aria-label="阅读服务器" href="yuanyue://server"><svg><use href="#server"/></svg></a>
+  </nav>
+</main>
+<input type="file" id="files" accept=".txt,.epub,text/plain,application/epub+zip" multiple hidden>
+<section id="reader" hidden>
+  <header>
+    <button id="leave" aria-label="返回书架"><svg class="left"><use href="#arrow"/></svg></button>
+    <span id="bookName"></span>
+    <button id="tocButton" aria-label="章节目录"><svg><use href="#toc"/></svg></button>
+    <button id="styleButton" aria-label="阅读设置">字</button>
+  </header>
+  <div id="scroll" tabindex="0"><article><h2 id="chapterName"></h2><div id="content"></div>
+    <div class="turn"><button id="before">上一章</button><button id="after">下一章</button></div>
+  </article></div>
+  <footer><span id="running"></span><span id="readingPercent"></span></footer>
+</section>
+<div id="overlay" hidden>
+  <section role="dialog" aria-modal="true" aria-labelledby="sheetTitle" id="sheet">
+    <header><h2 id="sheetTitle"></h2><button aria-label="关闭" id="closeButton"><svg><use href="#close"/></svg></button></header>
+    <div id="panel"></div>
+  </section>
+</div>
+<div id="message" role="status" hidden></div>
+</body>
+</html>

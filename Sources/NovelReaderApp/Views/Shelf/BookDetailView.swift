@@ -88,6 +88,7 @@ struct BookDetailView: View {
                             } label: {
                                 HStack {
                                     Text(chapter.title)
+                                        .font(.shelfSong(16, relativeTo: .callout))
                                         .lineLimit(1)
                                     Spacer()
                                     if chapter.isDownloaded {
@@ -284,14 +285,14 @@ struct BookDetailHeader: View {
                 StatusBadge(title: book.status.title, color: book.status.tint)
             }
             Text(book.title)
-                .font(.title2.weight(.semibold))
+                .font(.shelfSong(22, relativeTo: .title2))
                 .lineLimit(3)
                 .minimumScaleFactor(0.72)
             Text(book.author)
-                .font(.title3)
+                .font(.shelfSong(19, relativeTo: .title3))
                 .foregroundStyle(.secondary)
             Text(book.summary)
-                .font(.callout)
+                .font(.shelfSong(16, relativeTo: .callout))
                 .foregroundStyle(.secondary)
                 .lineLimit(4)
         }

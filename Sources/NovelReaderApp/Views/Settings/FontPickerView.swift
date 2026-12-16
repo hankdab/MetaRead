@@ -34,9 +34,12 @@ private let systemFontCandidates: [(id: String, displayName: String, category: S
 
 @MainActor
 enum ReaderFontLibrary {
+    static let song = FontOption(id: "SourceHanSerifCN-Medium", displayName: "思源宋体", category: "古风字体")
+
     static let classical: [FontOption] = [
         .init(id: "LXGWWenKaiLite-Regular", displayName: "霞鹜文楷", category: "古风字体"),
-        .init(id: "ZhuqueFangsong-Regular", displayName: "朱雀仿宋", category: "古风字体")
+        .init(id: "ZhuqueFangsong-Regular", displayName: "朱雀仿宋", category: "古风字体"),
+        song
     ]
     private static var didRegister = false
 
@@ -49,8 +52,13 @@ enum ReaderFontLibrary {
     }
 
     static func bundledURL(_ name: String) -> URL? {
-        resourceBundle.url(forResource: name, withExtension: "ttf", subdirectory: "Fonts")
-            ?? resourceBundle.url(forResource: name, withExtension: "ttf")
+        for ext in ["ttf", "otf"] {
+            if let url = resourceBundle.url(forResource: name, withExtension: ext, subdirectory: "Fonts")
+                ?? resourceBundle.url(forResource: name, withExtension: ext) {
+                return url
+            }
+        }
+        return nil
     }
 
     static func registerAtStartup() {

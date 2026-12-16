@@ -129,35 +129,13 @@ private struct WorkspaceLayout: View {
 
     var body: some View {
         NavigationSplitView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 12) {
-                    Image("LaunchIcon")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 34, height: 34)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("元阅")
-                            .font(.headline.weight(.semibold))
-                            .foregroundStyle(AppTheme.ink)
-                    }
+            List(selection: $selection) {
+                ForEach(AppSection.allCases) { section in
+                    Label(section.title, systemImage: section.icon)
+                        .tag(section)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 16)
-
-                Divider()
-                    .opacity(0.45)
-
-                List(selection: $selection) {
-                    Section {
-                        ForEach(AppSection.allCases) { section in
-                            Label(section.title, systemImage: section.icon)
-                                .tag(section)
-                        }
-                    }
-                }
-                .scrollContentBackground(.hidden)
             }
+            .scrollContentBackground(.hidden)
             .background(AppTheme.background)
             .navigationSplitViewColumnWidth(min: 160, ideal: 180)
             .navigationTitle("元阅")

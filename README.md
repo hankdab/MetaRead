@@ -5,8 +5,8 @@
 </p>
 
 <p align="center">
-  <b>一款原生 Apple 平台私人小说与电子书阅读器</b><br/>
-  支持 iPhone · iPhone Duo 折叠屏 · iPad · macOS · tvOS
+  <b>一款管理和阅读个人藏书的开源阅读器</b><br/>
+  iPhone · iPhone Duo · iPad · macOS · tvOS · Android · HarmonyOS
 </p>
 
 <p align="center">
@@ -25,11 +25,22 @@
 
 ## 简介
 
-**元阅（MetaRead）** 是一款面向 iPhone（含 iPhone Duo 折叠屏）、iPad、macOS 与 tvOS 的原生私人阅读器。支持本地 TXT / EPUB / PDF 导入、连接家中 [阅读（Legado）](https://github.com/hectorqin/reader) 或 [go-novel-dl](https://github.com/guohuiyuan/go-novel-dl) 服务、WebDAV NAS 浏览以及可配置书源搜索。
+**元阅（MetaRead）** 可以把本地藏书放上书架，点封面或书形图标继续阅读。书脊取色自封面，图标里的白色面积表示已读比例。未读时全黑，读到一半时黑白各半，读完后全白。
+
+| 平台 | 功能与构建入口 |
+| --- | --- |
+| iPhone、iPhone Duo、iPad、Mac | 原生 SwiftUI，支持 TXT、EPUB、PDF、本地书库、[阅读服务器](https://github.com/hectorqin/reader)、[go-novel-dl](https://github.com/guohuiyuan/go-novel-dl)、WebDAV 和书源搜索。[编译说明](#安装与运行) |
+| Apple TV | [tvOS 阅读服务器客户端](./Sources/NovelReaderTVApp) |
+| Android 手机 | [Android 工程](./Android/YuanYueAndroid/README.md)，支持本地 TXT、EPUB 和独立的阅读服务器页面 |
+| HarmonyOS 手机 | [鸿蒙工程](./HarmonyOS/YuanYueHarmony/README.md)，与 Android 共用[离线书架与阅读器](./MobileReader/README.md) |
+
+中国大陆通过本仓库提供源码。iOS 版也可在已开放的 [App Store](https://apps.apple.com/app/id6766032127) 地区获取。各端本地书库与进度独立保存。
 
 本项目的服务端接口协议借鉴了 **[hectorqin/reader](https://github.com/hectorqin/reader)**（阅读3 服务器版），在此特别感谢该项目及其社区的贡献。
 
 ## 功能特性
+
+以下介绍 iOS、iPadOS 和 macOS 的主要功能。Android 与 HarmonyOS 的导入格式、存储和离线限制见[普通手机版说明](./MobileReader/README.md)。
 
 ### v0.2.0 亮点
 - **iPhone Duo 折叠屏与沉浸式阅读**：外屏上下分区书架、展开双页对开阅读、右侧竖向悬浮工具栏（4 秒自动隐藏）与横屏滚动双指滑动收起目录。
@@ -79,12 +90,16 @@
 
 ## 安装与运行
 
-### 环境要求
+### Android 与 HarmonyOS
 
-- Xcode 16+ / Swift 6
+克隆本仓库后，在根目录执行 `python3 MobileReader/prepare.py`。脚本会同步离线资源，在首次运行时生成未签名的鸿蒙配置，并保留已有配置。构建、测试与签名步骤见[手机版指南](./MobileReader/README.md)。连接阅读服务器时，请填写自己的服务地址。
+
+### Apple 平台环境
+
+- Swift Package 使用 Swift 6.2 或更高版本。真机运行请在 Xcode 中选择自己的开发团队并设置对应的签名。
 - iOS 17+ / macOS 14+ / tvOS 17+
 
-### 编译运行
+### 编译 Apple 版本
 
 ```bash
 # 克隆仓库
@@ -93,6 +108,7 @@ cd MetaRead
 
 # 命令行编译
 swift build
+swift test
 
 # 或打开 Xcode 工程
 open NovelReader.xcodeproj
@@ -130,4 +146,4 @@ Sources/NovelReaderTVApp   # tvOS 阅读服务器客户端
 
 ## 许可证
 
-本项目基于 [MIT License](./LICENSE) 开源。
+项目代码使用 [MIT License](./LICENSE)。内置字体遵循 [SIL Open Font License 1.1](./Sources/NovelReaderApp/Resources/Fonts/README.md)，手机版使用的 fflate 保留[原项目 MIT 声明](./MobileReader/web/vendor/fflate.LICENSE)。

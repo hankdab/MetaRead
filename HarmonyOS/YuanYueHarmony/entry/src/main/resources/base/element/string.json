@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "app_name",
+      "value": "元阅"
+    },
+    {
+      "name": "module_desc",
+      "value": "元阅 HarmonyOS 手机版"
+    },
+    {
+      "name": "EntryAbility_desc",
+      "value": "元阅本地书架与阅读服务器客户端"
+    }
+  ]
+}

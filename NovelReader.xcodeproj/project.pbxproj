@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		A12B45989A331F3CA9B4F002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A12B45989A331F3CA9B4F001 /* PrivacyInfo.xcprivacy */; };
 		BD0000000000000000000004 /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000004 /* Fonts */; };
 		BE0000000000000000000004 /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000004 /* Fonts */; };
 		BD0000000000000000000001 /* GoNovelClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC0000000000000000000001 /* GoNovelClient.swift */; };
@@ -63,6 +64,7 @@
 		8EFB937F30D222BB78E75223 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB6DBAFCC8303EE47ABBF2A /* Security.framework */; };
 		917A87F9CEAD87DCCBCEDC9E /* DiscoverView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6967413955F31BA05019A03C /* DiscoverView.swift */; };
 		9221F2ED53D2033509879977 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8B1644F00AB1EFA3B92651 /* Components.swift */; };
+		A12B45989A331F3CA9B4EF02 /* CoverBindingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12B45989A331F3CA9B4EF01 /* CoverBindingArtwork.swift */; };
 		9F2EED0202F21CCAEDAE01CB /* NASView.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED9E64195A29AC08A73ED552 /* NASView.swift */; };
 		A2BDF2800A0A6296F9B73CA7 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BB30F636B0F242B58A6521 /* AppStore.swift */; };
 		A3FAE1B7DAB59616752E3DC6 /* LegadoAdapter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 289F129E04027E8256127B68 /* LegadoAdapter.swift */; };
@@ -77,12 +79,14 @@
 		BF39F0FA205EAB301C2E7946 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99919F2AF8E7F4865AA2BAAF /* DownloadsView.swift */; };
 		C0EC5CA54DC090A4A14390F4 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27FCF6BC5A5024D227F8B558 /* Storage.swift */; };
 		C26AA1FBBAD2BE73265661EF /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8B1644F00AB1EFA3B92651 /* Components.swift */; };
+		A12B45989A331F3CA9B4EF03 /* CoverBindingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12B45989A331F3CA9B4EF01 /* CoverBindingArtwork.swift */; };
 		C42FDFD7159B65A48FC3F761 /* README.txt in Resources */ = {isa = PBXBuildFile; fileRef = C16328C96D62AEBEA78E5C8F /* README.txt */; };
 		CBE20F2306B67E6207ABBE31 /* Parsers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 97F35007953942DB2D9CFF09 /* Parsers.swift */; };
 		D965325585B5C3093C3FA8D7 /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = C8A5E339F0389D615BD8D6A7 /* LaunchScreen.storyboard */; };
 		DB10E5D1322DC1C8DFB633CC /* JavaScriptCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 7307C2C8630877690E04C03C /* JavaScriptCore.framework */; };
 		DD684C2AE0FDA41D70CCB7E7 /* BookDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B478729C0DF915CE882A02D8 /* BookDetailView.swift */; };
 		E030BFFBAAA5EE26E264A04B /* ShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DFA38329FE7C48224E65FC8 /* ShelfView.swift */; };
+		A12B45989A331F3CA9B4EE02 /* SpineShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12B45989A331F3CA9B4EE01 /* SpineShelf.swift */; };
 		E057C84B564C9A0A4E04CE93 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9BB30F636B0F242B58A6521 /* AppStore.swift */; };
 		E0672FCB2DC8D769AB57BF8A /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 40D4B02458EFA3D87B284961 /* Assets.xcassets */; };
 		E701AFE3DE717847EA28AEEF /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B99354E255F9C1306383DD9 /* CredentialStore.swift */; };
@@ -92,9 +96,11 @@
 		FA1B2C3D4E5F6A7B8C9D0E1F /* FontPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2C3D4E5F6A7B8C9D0E1F2A /* FontPickerView.swift */; };
 		FC3D4E5F6A7B8C9D0E1F2A3B /* FontPickerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2C3D4E5F6A7B8C9D0E1F2A /* FontPickerView.swift */; };
 		FF8E06C14B321B923621E7B6 /* ShelfView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5DFA38329FE7C48224E65FC8 /* ShelfView.swift */; };
+		A12B45989A331F3CA9B4EE03 /* SpineShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = A12B45989A331F3CA9B4EE01 /* SpineShelf.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		A12B45989A331F3CA9B4F001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = Config/PrivacyInfo.xcprivacy; sourceTree = SOURCE_ROOT; };
 		BC0000000000000000000004 /* Fonts */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Fonts; sourceTree = "<group>"; };
 		BC0000000000000000000001 /* GoNovelClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GoNovelClient.swift"; sourceTree = "<group>"; };
 		BC0000000000000000000002 /* AppStore+GoNovel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "AppStore+GoNovel.swift"; sourceTree = "<group>"; };
@@ -122,11 +128,13 @@
 		55A042CD559F87B6F9552AEF /* TVRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TVRootView.swift; sourceTree = "<group>"; };
 		5A98E80C2EC6F81D28DD6D24 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		5DFA38329FE7C48224E65FC8 /* ShelfView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfView.swift; sourceTree = "<group>"; };
+		A12B45989A331F3CA9B4EE01 /* SpineShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpineShelf.swift; sourceTree = "<group>"; };
 		64227C35733FDCA99C4D07F8 /* NovelReader-iOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NovelReader-iOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		6967413955F31BA05019A03C /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
 		6BBDE8870A62A8051B8AF128 /* SampleText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleText.swift; sourceTree = "<group>"; };
 		7307C2C8630877690E04C03C /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		7B8B1644F00AB1EFA3B92651 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
+		A12B45989A331F3CA9B4EF01 /* CoverBindingArtwork.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoverBindingArtwork.swift; sourceTree = "<group>"; };
 		900CDF998F5538CAD9E92864 /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
 		9238B0C1366483F9452E0837 /* NovelReaderApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NovelReaderApp.swift; sourceTree = "<group>"; };
 		97F35007953942DB2D9CFF09 /* Parsers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Parsers.swift; sourceTree = "<group>"; };
@@ -266,6 +274,7 @@
 			isa = PBXGroup;
 			children = (
 				7B8B1644F00AB1EFA3B92651 /* Components.swift */,
+				A12B45989A331F3CA9B4EF01 /* CoverBindingArtwork.swift */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -286,6 +295,7 @@
 			isa = PBXGroup;
 			children = (
 				BC0000000000000000000004 /* Fonts */,
+				A12B45989A331F3CA9B4F001 /* PrivacyInfo.xcprivacy */,
 				40D4B02458EFA3D87B284961 /* Assets.xcassets */,
 				C8A5E339F0389D615BD8D6A7 /* LaunchScreen.storyboard */,
 				C16328C96D62AEBEA78E5C8F /* README.txt */,
@@ -337,6 +347,7 @@
 			children = (
 				B478729C0DF915CE882A02D8 /* BookDetailView.swift */,
 				5DFA38329FE7C48224E65FC8 /* ShelfView.swift */,
+				A12B45989A331F3CA9B4EE01 /* SpineShelf.swift */,
 			);
 			path = Shelf;
 			sourceTree = "<group>";
@@ -456,6 +467,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				BD0000000000000000000004 /* Fonts in Resources */,
+				A12B45989A331F3CA9B4F002 /* PrivacyInfo.xcprivacy in Resources */,
 				54999398BF7F242B99BD65DA /* Assets.xcassets in Resources */,
 				D965325585B5C3093C3FA8D7 /* LaunchScreen.storyboard in Resources */,
 				C42FDFD7159B65A48FC3F761 /* README.txt in Resources */,
@@ -487,6 +499,7 @@
 				1678BEEC6B4ECC7E566C765D /* BuiltInBookSources.swift in Sources */,
 				B203F35832A921E5C0311405 /* CloudSyncService.swift in Sources */,
 				C26AA1FBBAD2BE73265661EF /* Components.swift in Sources */,
+				A12B45989A331F3CA9B4EF03 /* CoverBindingArtwork.swift in Sources */,
 				4C50CD7839F5DE24120D5E20 /* CredentialStore.swift in Sources */,
 				21B34FF4F095FDB656230D7C /* DiscoverView.swift in Sources */,
 				1EE1D60479208AEE8E6147E2 /* DownloadService.swift in Sources */,
@@ -510,6 +523,7 @@
 				38BD96F889BC890A2D225804 /* SettingsView.swift in Sources */,
 				FA1B2C3D4E5F6A7B8C9D0E1F /* FontPickerView.swift in Sources */,
 				E030BFFBAAA5EE26E264A04B /* ShelfView.swift in Sources */,
+				A12B45989A331F3CA9B4EE02 /* SpineShelf.swift in Sources */,
 				092918E684E4110EE9702607 /* Storage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -539,6 +553,7 @@
 				0A0265BEF6A3E39E5D638BFB /* BuiltInBookSources.swift in Sources */,
 				55769A75C6A9C9C0AD9B1D85 /* CloudSyncService.swift in Sources */,
 				9221F2ED53D2033509879977 /* Components.swift in Sources */,
+				A12B45989A331F3CA9B4EF02 /* CoverBindingArtwork.swift in Sources */,
 				E701AFE3DE717847EA28AEEF /* CredentialStore.swift in Sources */,
 				917A87F9CEAD87DCCBCEDC9E /* DiscoverView.swift in Sources */,
 				264AC94A66113BA64054641C /* DownloadService.swift in Sources */,
@@ -562,6 +577,7 @@
 				5A37B4A137F251E3EAB39403 /* SettingsView.swift in Sources */,
 				FC3D4E5F6A7B8C9D0E1F2A3B /* FontPickerView.swift in Sources */,
 				FF8E06C14B321B923621E7B6 /* ShelfView.swift in Sources */,
+				A12B45989A331F3CA9B4EE03 /* SpineShelf.swift in Sources */,
 				C0EC5CA54DC090A4A14390F4 /* Storage.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

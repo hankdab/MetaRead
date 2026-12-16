@@ -20,6 +20,8 @@ targets:
         excludes:
           - Resources/**
       - path: Sources/NovelReaderApp/Resources
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - sdk: JavaScriptCore.framework
       - sdk: Security.framework
