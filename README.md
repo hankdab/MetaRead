@@ -83,10 +83,18 @@
 ## 截图
 
 <p align="center">
-  <img src="docs/screenshots/shelf.png" width="220" />
-  <img src="docs/screenshots/service.png" width="220" />
-  <img src="docs/screenshots/font.png" width="220" />
+  <img src="docs/screenshots/v0.2.1/binding.png" width="100%" alt="《边城》《城南旧事》《瓦尔登湖》的书脊与封面配色" />
 </p>
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.1/duo-0.png" width="39%" alt="iPhone Duo 外屏，未读，书形图标全黑" />
+  <img src="docs/screenshots/v0.2.1/phone-50.png" width="28%" alt="普通手机，已读 50%，书形图标一半白一半黑" />
+  <img src="docs/screenshots/v0.2.1/phone-100.png" width="28%" alt="普通手机，已读 100%，书形图标全白" />
+</p>
+
+<p align="center"><em>从左到右依次为 iPhone Duo 外屏未读、普通手机已读一半和读完后的书架。</em></p>
+
+[服务器设置](./docs/screenshots/service.png) · [字体设置](./docs/screenshots/font.png)
 
 ## 安装与运行
 

@@ -28,6 +28,20 @@ Source code is available here for mainland China. The iOS app is also on the [Ap
 
 This project's server API protocol is inspired by **[hectorqin/reader](https://github.com/hectorqin/reader)** (Legado Reader Server). Special thanks to that project and its community.
 
+## Bookshelf
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.1/binding.png" width="100%" alt="Three book spines with colors drawn from their covers" />
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.1/duo-0.png" width="39%" alt="iPhone Duo outer display with a black icon for an unread book" />
+  <img src="docs/screenshots/v0.2.1/phone-50.png" width="28%" alt="A half-white icon at 50% on a phone" />
+  <img src="docs/screenshots/v0.2.1/phone-100.png" width="28%" alt="A white icon for a finished book on a phone" />
+</p>
+
+<p align="center"><em>The book icon starts black on the iPhone Duo outer display. The next two phone views show 50% and 100% progress.</em></p>
+
 ## Apple platform features
 
 - **Immersive Reading** — Adjustable font size, line height, paragraph spacing, bold weight, and multiple themes
