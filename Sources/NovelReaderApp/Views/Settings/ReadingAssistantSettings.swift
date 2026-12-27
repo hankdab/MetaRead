@@ -29,13 +29,39 @@ enum AssistantPreferences {
         }
     }
 
+    static func endpoint(for provider: TranslationProvider) -> String? {
+        guard provider.isLocal else { return nil }
+        return UserDefaults.standard.string(forKey: "readingAssistant.endpoint.\(provider.rawValue)")
+            ?? (provider == .ollama ? "http://127.0.0.1:11434/v1" : "http://127.0.0.1:8080/v1")
+    }
+
+    static func saveEndpoint(_ raw: String, for provider: TranslationProvider) throws -> String {
+        guard provider.isLocal else { throw TranslationError.invalidLocalURL }
+        let normalized = try TranslationClient.validatedLocalBaseURL(raw).absoluteString
+        if normalized != endpoint(for: provider) {
+            UserDefaults.standard.set(normalized, forKey: "readingAssistant.endpoint.\(provider.rawValue)")
+            UserDefaults.standard.removeObject(forKey: modelKey(provider))
+        }
+        return normalized
+    }
+
+    static func recipient(_ provider: TranslationProvider, endpoint: String?) -> String {
+        guard provider.isLocal else { return provider.title }
+        let address = endpoint.flatMap { try? TranslationClient.validatedLocalBaseURL($0) }
+        return "\(provider.title) · \(address?.absoluteString ?? "未设置地址")"
+    }
+
     private static func modelKey(_ provider: TranslationProvider) -> String {
         "readingAssistant.model.\(provider.rawValue)"
     }
 
     #if os(macOS) && MAC_APP_STORE
     static func consentKey(_ provider: TranslationProvider) -> String {
-        "readingAssistant.shareSelection.v1.\(provider.rawValue)"
+        consentKey(provider, endpoint: endpoint(for: provider))
+    }
+
+    static func consentKey(_ provider: TranslationProvider, endpoint: String?) -> String {
+        "readingAssistant.shareSelection.v1.\(provider.rawValue)" + (endpoint.map { "@" + $0 } ?? "")
     }
     #endif
 
@@ -67,10 +93,10 @@ struct ReadingAssistantSettings: View {
             Section {
                 Picker("服务商", selection: $provider) {
                     ForEach(TranslationProvider.allCases) { service in
-                        Text(service.title).tag(service)
+                        Text(service == .openAI ? "OpenAI（ChatGPT API）" : service.title).tag(service)
                     }
                 }
-                .pickerStyle(.segmented)
+                .pickerStyle(.menu)
                 .onChange(of: provider) { _, value in AssistantPreferences.provider = value }
 
                 Picker("翻译成", selection: $language) {
@@ -80,12 +106,15 @@ struct ReadingAssistantSettings: View {
             } header: {
                 Text("阅读时使用")
             } footer: {
-                Text("选中文字不会自动发送。只有你主动使用翻译或联网搜索时，元阅才会把选中的文字发送给 \(provider.title)。")
+                Text("划词和整页翻译使用 \(provider.title)。扫描识别在本机完成。长按公式后，只有确认发送才会提交预览中的局部图片或校对后的文字。")
             }
 
             // Each provider owns its own transient fields, even during a switch while editing.
-            AssistantProviderFields(provider: provider)
-                .id(provider)
+            if provider.isLocal {
+                LocalModelSettings(provider: provider).id(provider)
+            } else {
+                AssistantProviderFields(provider: provider).id(provider)
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("翻译与联网搜索")

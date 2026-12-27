@@ -8,12 +8,14 @@ struct LookupAction: Sendable {
     func actions(text: String, view: UIView, rect: CGRect) -> [UIAction] {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let provider = AssistantPreferences.provider
+        let endpoint = AssistantPreferences.endpoint(for: provider)
         let point = view.convert(CGPoint(x: rect.midX, y: rect.midY), to: nil)
-        return LookupMode.allCases.map { mode in
+        return LookupMode.available(for: provider).map { mode in
             let action = UIAction(title: "\(mode.rawValue) · \(provider.title)", image: UIImage(systemName: mode.symbol)) { _ in
+                guard endpoint == AssistantPreferences.endpoint(for: provider) else { return }
                 present(ReadingLookup(mode, text: text, provider: provider, point: point))
             }
-            action.subtitle = "仅发送所选文字至 \(provider.title)"
+            action.subtitle = "仅发送所选文字至 \(AssistantPreferences.recipient(provider, endpoint: endpoint))"
             return action
         }
     }
@@ -88,15 +90,17 @@ final class MacLookupPresenter: NSObject, NSPopoverDelegate {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return base }
         let menu = (base?.copy() as? NSMenu) ?? NSMenu()
         let provider = AssistantPreferences.provider
+        let endpoint = AssistantPreferences.endpoint(for: provider)
         if menu.numberOfItems > 0 { menu.insertItem(.separator(), at: 0) }
-        for mode in LookupMode.allCases.reversed() {
+        for mode in LookupMode.available(for: provider).reversed() {
             let item = LookupMenuItem(title: "\(mode.rawValue) · \(provider.title)",
                                       action: #selector(LookupMenuItem.invoke), keyEquivalent: "")
-            item.toolTip = "仅发送所选文字至 \(provider.title)"
+            item.toolTip = "仅发送所选文字至 \(AssistantPreferences.recipient(provider, endpoint: endpoint))"
             item.image = NSImage(systemSymbolName: mode.symbol, accessibilityDescription: nil)
             item.target = item
             item.performLookup = { [weak self, weak source] in
                 guard let self, let source, source.window != nil else { return }
+                guard endpoint == AssistantPreferences.endpoint(for: provider) else { return }
                 show(makeLookup(mode, text, provider), at: rect, in: source)
             }
             menu.insertItem(item, at: 0)

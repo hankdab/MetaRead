@@ -18,6 +18,10 @@ struct PDFReaderView: View {
     @State private var hudInteractionToken = UUID()
     @State private var catalog = false
     @State private var style = false
+    @State private var bilingual = false
+    @State private var assistantSettings = false
+    @State private var formula: PDFFormulaNote?
+    @StateObject private var translation = PDFBilingualSession()
 
     static func chapterIndex(for page: Int, chapters: [Chapter]) -> Int {
         chapters.indices.filter { (chapters[$0].remoteIndex ?? 0) <= page }
@@ -44,7 +48,7 @@ struct PDFReaderView: View {
         }
     }
 
-    var body: some View {
+    private var originalReader: some View {
         GeometryReader { geo in
             let theme = store.readerTheme
             let canvasHex = Self.canvasHex(for: theme.backgroundHex)
@@ -69,7 +73,12 @@ struct PDFReaderView: View {
                               paper: canvasHex,
                               verticalPadding: (top: max(6, geo.safeAreaInsets.top * 0.45),
                                                 bottom: max(6, (showsScrubber ? 6 : geo.safeAreaInsets.bottom * 0.45))),
-                              request: jump, changed: record)
+                              request: jump, changed: { index in if !bilingual { record(index) } },
+                              explain: { selection, point in
+                                  let origin = geo.frame(in: .global).origin
+                                  presentFormula(selection, CGPoint(x: point.x + region.minX + origin.x,
+                                                                    y: point.y + region.minY + origin.y))
+                              })
                         .frame(width: region.width, height: region.height)
                         .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                             if abs(tap.location.x - region.width / 2) < region.width * 0.25 {
@@ -90,7 +99,7 @@ struct PDFReaderView: View {
                                            }, mode: theme.readingMode, showsScrubber: $showsScrubber, isScrubbing: $isScrubbing,
                                            interact: resetHUDTimer, close: close, catalog: { catalog = true },
                                            toggleMode: toggleMode, style: { style = true }, jump: go,
-                                           hasCatalog: !book.chapters.isEmpty)
+                                           hasCatalog: !book.chapters.isEmpty, bilingualPDF: openBilingual)
                     }
                 } else if attemptedOpen {
                     VStack(spacing: 16) {
@@ -106,6 +115,28 @@ struct PDFReaderView: View {
             }
             .ignoresSafeArea(.container, edges: overlay.usesSystemRail ? [.top, .bottom, .trailing] : [.top, .bottom])
         }
+    }
+
+    var body: some View {
+        Group {
+            if bilingual, let document {
+                PDFBilingualView(session: translation, theme: store.readerTheme,
+                                 pageCount: document.pageCount, move: moveBilingual,
+                                 settings: { assistantSettings = true }, done: closeBilingual, explain: presentFormula)
+                .sheet(isPresented: $assistantSettings, onDismiss: prepareBilingual) {
+                    NavigationStack {
+                        ReadingAssistantSettings()
+                            .toolbar { Button("完成") { assistantSettings = false } }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 420, idealWidth: 510, minHeight: 440, idealHeight: 540)
+                    #endif
+                }
+            } else {
+                originalReader
+            }
+        }
+        .modifier(PDFFormulaPresentation(note: $formula))
         .readerHUDAutoHide(interaction: hudInteractionToken,
                            enabled: showsHUD && document != nil && !catalog && !style && !isScrubbing) {
             showsHUD = false
@@ -113,11 +144,15 @@ struct PDFReaderView: View {
         }
         .preferredColorScheme(["#161719", "#1B1D1F"].contains(store.readerTheme.backgroundHex.uppercased()) ? .dark : nil)
         .task(id: book.resolvedLocalURL) {
+            formula?.cancel()
+            formula = nil
+            translation.reset()
             document = book.resolvedLocalURL.flatMap(PDFDocument.init(url:))
             if let document, document.pageCount > 0, !document.isLocked {
                 page = Self.startPage(in: book, requestedChapter: initialChapterIndex, pageCount: document.pageCount)
                 jump = PDFPageRequest(index: page)
                 record(page)
+                if bilingual { prepareBilingual() }
             } else { document = nil }
             attemptedOpen = true
         }
@@ -138,8 +173,42 @@ struct PDFReaderView: View {
             }.frame(minWidth: 280, minHeight: 300)
         }
         .sheet(isPresented: $style, onDismiss: store.saveMetadata) { ReaderStylePanel(pdf: true) }
-        .onDisappear { checkpoint() }
-        .onChange(of: scenePhase) { _, phase in if phase != .active { checkpoint() } }
+        .onDisappear { translation.cancel(); checkpoint() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { checkpoint() }
+            if phase == .background { translation.cancel() }
+        }
+    }
+
+    private func presentFormula(_ selection: PDFFormulaSelection, _ point: CGPoint) {
+        setHUDVisible(false)
+        formula?.cancel()
+        formula = PDFFormulaNote(selection, point: point)
+    }
+
+    private func openBilingual() {
+        setHUDVisible(false)
+        jump = PDFPageRequest(index: page)
+        prepareBilingual()
+        bilingual = true
+    }
+
+    private func prepareBilingual() {
+        guard let source = document?.page(at: page) else { return }
+        translation.prepare(source, index: page)
+    }
+
+    private func moveBilingual(_ index: Int) {
+        guard let document, (0..<document.pageCount).contains(index), page != index else { return }
+        record(index)
+        jump = PDFPageRequest(index: index)
+        prepareBilingual()
+    }
+
+    private func closeBilingual() {
+        translation.cancel()
+        jump = PDFPageRequest(index: page)
+        bilingual = false
     }
 
     private func resetHUDTimer() {
@@ -194,8 +263,51 @@ private struct PDFPageRequest {
 private final class FittedPDFView: PDFView {
     private var lastFittedSize: CGSize = .zero
     private var lastAutoScale: CGFloat = 0
+    var explain: ((PDFFormulaSelection, CGPoint) -> Void)?
+
+    func addFormulaGesture() {
+        #if os(iOS)
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(formulaPress(_:)))
+        hold.cancelsTouchesInView = false
+        hold.delegate = holdDelegate
+        #else
+        let hold = NSPressGestureRecognizer(target: self, action: #selector(formulaPress(_:)))
+        #endif
+        hold.minimumPressDuration = 0.47
+        addGestureRecognizer(hold)
+    }
 
     #if os(iOS)
+    @objc private func formulaPress(_ sender: UILongPressGestureRecognizer) {
+        if sender.state == .began { showFormula(at: sender.location(in: self)) }
+    }
+    #else
+    @objc private func formulaPress(_ sender: NSPressGestureRecognizer) {
+        if sender.state == .began { showFormula(at: sender.location(in: self)) }
+    }
+    #endif
+
+    private func formula(at point: CGPoint) -> PDFFormulaSelection? {
+        guard let page = page(for: point, nearest: false), PDFFormulaSelection.permitted(page) else { return nil }
+        let location = convert(point, to: page)
+        let rows = PDFBilingualText.analyze(page)
+        // A long press on ordinary selectable prose must still select text.
+        let onText = rows.prose.contains { $0.bounds.insetBy(dx: -1, dy: -2).contains(location) }
+        return PDFFormulaSelection.locate(on: page, at: location, formulas: rows.formulas,
+                                          prose: rows.prose, allowManual: !onText)
+    }
+
+    private func showFormula(at point: CGPoint) {
+        guard let selection = formula(at: point) else { return }
+        var position = point
+        #if os(macOS)
+        if !isFlipped { position.y = bounds.maxY - point.y }
+        #endif
+        explain?(selection, position)
+    }
+
+    #if os(iOS)
+    private let holdDelegate = FormulaPressDelegate()
     var lookup = LookupAction()
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
@@ -213,10 +325,21 @@ private final class FittedPDFView: PDFView {
     #else
     let presenter = MacLookupPresenter()
     override func menu(for event: NSEvent) -> NSMenu? {
-        let base = super.menu(for: event)
+        var base = super.menu(for: event)
+        let location = convert(event.locationInWindow, from: nil)
+        if formula(at: location) != nil {
+            if base == nil { base = NSMenu() }
+            let item = NSMenuItem(title: "解释公式…", action: #selector(explainMenu(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = NSValue(point: location)
+            base?.insertItem(item, at: 0)
+        }
         guard let selection = currentSelection, let text = selection.string,
               let page = selection.pages.first else { return base }
         return presenter.extend(base, text: text, source: self, rect: convert(selection.bounds(for: page), from: page))
+    }
+    @objc private func explainMenu(_ item: NSMenuItem) {
+        if let value = item.representedObject as? NSValue { showFormula(at: value.pointValue) }
     }
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         if newWindow == nil { presenter.close() }
@@ -244,6 +367,13 @@ private final class FittedPDFView: PDFView {
     }
 }
 
+#if os(iOS)
+private final class FormulaPressDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
+}
+#endif
+
 private struct NativePDF {
     #if os(iOS)
     @Environment(\.readerLookup) var lookup
@@ -255,6 +385,7 @@ private struct NativePDF {
     let verticalPadding: (top: CGFloat, bottom: CGFloat)
     let request: PDFPageRequest?
     var changed: (Int) -> Void
+    var explain: (PDFFormulaSelection, CGPoint) -> Void
 
     @MainActor
     final class Coordinator: NSObject {
@@ -282,6 +413,7 @@ private struct NativePDF {
 
     @MainActor private func make(_ coordinator: Coordinator) -> FittedPDFView {
         let view = FittedPDFView()
+        view.addFormulaGesture()
         view.displaysPageBreaks = true
         view.pageShadowsEnabled = true
         coordinator.view = view
@@ -292,6 +424,7 @@ private struct NativePDF {
 
     @MainActor private func update(_ view: FittedPDFView, _ coordinator: Coordinator) {
         coordinator.changed = changed
+        view.explain = explain
         coordinator.configuring = true
         defer { coordinator.configuring = false }
         #if os(iOS)

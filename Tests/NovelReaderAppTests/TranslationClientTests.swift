@@ -103,7 +103,7 @@ final class TranslationClientTests: XCTestCase {
     }
 
     func testExplanationForBothProvidersUsesCustomModelAndNoTools() async throws {
-        for provider in TranslationProvider.allCases {
+        for provider in TranslationProvider.allCases where !provider.isLocal {
             let (client, key) = fixture { request, body in
                 XCTAssertEqual(body["model"] as? String, "my-model")
                 XCTAssertNil(body["tools"])
@@ -215,7 +215,7 @@ final class TranslationClientTests: XCTestCase {
     }
 
     func testRejectsTruncatedAnswersInsteadOfDisplayingPartialTranslations() async {
-        for provider in TranslationProvider.allCases {
+        for provider in TranslationProvider.allCases where !provider.isLocal {
             let (client, key) = fixture { _, _ in
                 (200, provider == .openAI
                  ? openAIText.replacingOccurrences(of: "completed", with: "incomplete")

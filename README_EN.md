@@ -69,6 +69,23 @@ On iPhone, iPad, or Mac, choose OpenAI or DeepSeek in Settings → Translation a
 
 Select text in a chapter or a searchable PDF, then choose Translate or Search from the menu. A selection alone sends nothing. Tapping an action or retry sends up to 4,000 selected characters and the required request parameters to the named provider. OpenAI returns a response with linked citations. DeepSeek returns linked search results and snippets directly from its search API. The app never switches providers automatically.
 
+### Bilingual PDF pages (development build)
+
+<p align="center">
+  <img src="docs/screenshots/pdf-science/scan.png" width="49%" alt="Side-by-side translation of a scanned page" />
+  <img src="docs/screenshots/pdf-science/formula.png" width="49%" alt="Long-press explanation of the Gaussian integral" />
+</p>
+
+<p align="center"><em>Mac development build with an original sample PDF, on-device OCR, and simulated translations and formula explanations.</em></p>
+
+Tap the center of a PDF page, choose **双语** (Bilingual), then **翻译本页** (Translate this page). Wide windows show the original page and its translation side by side with shared zoom and pan. Compact windows let you switch between the two. The translated view places text inside the original text boxes. Interlinear mode uses existing blank space below each line. If a translation cannot fit safely, tap the original text to read it. The source PDF stays unchanged.
+
+Only an explicit page request sends that page’s eligible text and line IDs to the selected provider. The PDF, images and page coordinates stay on the device. Each page can require up to four billable requests. Turning pages or switching views does not send anything. The reader keeps the last six results in memory. On pages without a text layer, Apple Vision runs OCR on the device. Rotated, copy-restricted and oversized pages are unsupported. Low-confidence text and complex backgrounds may be skipped. Check tables and equations against the original.
+
+Hold an equation in the original or bilingual view to preview the selected region. Move or resize the crop to include all limits and indices. Confirm either the crop for a vision model or corrected text for a text model. No formula request is sent by a long press alone. The explanation covers meaning, variables and derivation. Verify it against the source.
+
+OpenAI, DeepSeek, Ollama and Strata are available in assistant settings. Use the Ollama default http://127.0.0.1:11434/v1 on the same computer, or the Strata Terminal address, typically http://127.0.0.1:8080/v1. On a phone, use the authorized computer’s private IPv4 or .local address and port. LAN HTTP exposes request contents and cannot carry an API key. Use trusted HTTPS for authenticated LAN access. Save the address, then load available models from /v1/models or enter a model ID manually. Local inference uses /v1/chat/completions. Choose a vision model to send crops. Keys are separate for each provider and endpoint. Local selections offer translation and explanation without web search or automatic cloud fallback. Verify the server itself runs locally.
+
 ## Apple platform features
 
 - **Immersive Reading** — Adjustable font size, line height, paragraph spacing, bold weight, and multiple themes

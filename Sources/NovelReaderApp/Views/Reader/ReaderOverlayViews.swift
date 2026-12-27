@@ -89,6 +89,7 @@ struct ReaderOverlayViews: View {
     var download: (() -> Void)?
     var hasCatalog = true
     var chapterFraction: (() -> Double)?
+    var bilingualPDF: (() -> Void)?
     @State private var preview: Int?
 
     private var unit: String { isPDF ? "页" : "章" }
@@ -138,6 +139,10 @@ struct ReaderOverlayViews: View {
             }
             .disabled(count == 0)
             .accessibilityValue(showsScrubber ? "已展开" : "已收起")
+            if let bilingualPDF {
+                tool("双语", "character.bubble", action: bilingualPDF)
+                    .accessibilityLabel("PDF 双语对照")
+            }
             tool(mode == .paged ? "滚动" : "翻页", mode == .paged ? "scroll" : "book.pages", action: toggleMode)
                 .accessibilityLabel(mode == .paged ? "切换到上下滚动" : "切换到翻页阅读")
                 .accessibilityValue(mode.title)

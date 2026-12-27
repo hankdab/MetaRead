@@ -56,6 +56,6 @@
 		<string>_ssh._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>用于发现并连接家中的 NAS 服务。</string>
+	<string>用于发现和连接家中的 NAS，以及访问你指定的局域网模型服务。</string>
 </dict>
 </plist>

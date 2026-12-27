@@ -1,8 +1,17 @@
 import SwiftUI
 
 enum LookupMode: String, CaseIterable, Sendable {
-    case translate = "翻译", search = "搜索"
-    var symbol: String { self == .translate ? "character.book.closed" : "magnifyingglass" }
+    case translate = "翻译", search = "搜索", explain = "AI 解释"
+    static func available(for provider: TranslationProvider) -> [LookupMode] {
+        provider.supportsWebSearch ? [.translate, .search] : [.translate, .explain]
+    }
+    var symbol: String {
+        switch self {
+        case .translate: "character.book.closed"
+        case .search: "magnifyingglass"
+        case .explain: "text.bubble"
+        }
+    }
 }
 
 /// One selection, one provider. A retry can pick up a corrected key or model, never a different provider.
@@ -22,19 +31,22 @@ final class ReadingLookup: ObservableObject, Identifiable {
     let selection: String
     @Published private(set) var phase: Phase = .loading
     private var operation: Task<Void, Never>?
+    let endpoint: String?
     private let client: TranslationClient
     private let readKey: (TranslationProvider) throws -> String
 
     init(_ mode: LookupMode, text: String, provider: TranslationProvider, point: CGPoint = .zero,
-         client: TranslationClient = TranslationClient(),
-         readKey: @escaping (TranslationProvider) throws -> String = TranslationKeys.read) {
+         client: TranslationClient? = nil,
+         readKey: ((TranslationProvider) throws -> String)? = nil) {
         self.mode = mode
         self.provider = provider
         self.language = AssistantPreferences.targetLanguage
         self.selection = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.point = point
-        self.client = client
-        self.readKey = readKey
+        let endpoint = AssistantPreferences.endpoint(for: provider)
+        self.endpoint = endpoint
+        self.client = client ?? TranslationClient(localBaseURL: endpoint)
+        self.readKey = readKey ?? { try TranslationKeys.read($0, endpoint: endpoint) }
     }
 
     func start() {
@@ -42,14 +54,20 @@ final class ReadingLookup: ObservableObject, Identifiable {
         phase = .loading
         guard !selection.isEmpty else { phase = .failed(.emptyText); return }
         guard selection.count <= TranslationClient.maxTextLength else { phase = .failed(.textTooLong); return }
+        guard endpoint == AssistantPreferences.endpoint(for: provider) else {
+            phase = .failed(.invalidLocalURL)
+            return
+        }
         let model = AssistantPreferences.model(for: provider)
-        operation = Task { [weak self, provider, mode, selection, client, language, readKey] in
+        operation = Task { [weak self, provider, mode, selection, client, language, readKey, endpoint] in
             do {
                 try Task.checkCancellation()
+                guard endpoint == AssistantPreferences.endpoint(for: provider)
+                else { throw TranslationError.invalidLocalURL }
                 let key = try readKey(provider)
                 #if os(macOS) && MAC_APP_STORE
-                guard !key.isEmpty else { throw TranslationError.missingKey }
-                guard UserDefaults.standard.bool(forKey: AssistantPreferences.consentKey(provider)) else {
+                guard provider.isLocal || !key.isEmpty else { throw TranslationError.missingKey }
+                guard UserDefaults.standard.bool(forKey: AssistantPreferences.consentKey(provider, endpoint: endpoint)) else {
                     self?.phase = .awaitingConsent
                     return
                 }
@@ -59,6 +77,9 @@ final class ReadingLookup: ObservableObject, Identifiable {
                 case .translate:
                     result = .translated(try await client.translate(text: selection, targetLanguage: language,
                         provider: provider, model: model, apiKey: key))
+                case .explain:
+                    result = .translated(try await client.explain(text: selection, provider: provider,
+                        model: model, apiKey: key))
                 case .search:
                     result = .searched(try await client.search(text: selection, provider: provider,
                         model: model, apiKey: key))
@@ -72,8 +93,8 @@ final class ReadingLookup: ObservableObject, Identifiable {
 
     #if os(macOS) && MAC_APP_STORE
     func allowSharingAndStart() {
-        guard case .awaitingConsent = phase else { return }
-        UserDefaults.standard.set(true, forKey: AssistantPreferences.consentKey(provider))
+        guard case .awaitingConsent = phase, endpoint == AssistantPreferences.endpoint(for: provider) else { return }
+        UserDefaults.standard.set(true, forKey: AssistantPreferences.consentKey(provider, endpoint: endpoint))
         start()
     }
     #endif
@@ -91,7 +112,7 @@ final class ReadingLookup: ObservableObject, Identifiable {
 }
 
 /// The tip is drawn in the margin. The slight stroke variation stays still while scrolling.
-private struct MarginNote: Shape {
+struct MarginNote: Shape {
     func path(in rect: CGRect) -> Path {
         let w = rect.width, h = rect.height
         let t = min(65, w * 0.25)
@@ -141,7 +162,7 @@ struct LookupBubble: View {
                         copied = true
                     } label: {
                         Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 44, height: 44)
-                    }.accessibilityLabel(copied ? "已复制" : "复制译文")
+                    }.accessibilityLabel(copied ? "已复制" : (lookup.mode == .explain ? "复制解释" : "复制译文"))
                 }
                 Button(action: close) {
                     Image(systemName: "xmark").frame(width: 44, height: 44)
@@ -151,13 +172,13 @@ struct LookupBubble: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    Text(lookup.provider.title + "  ·  " + (lookup.mode == .translate ? lookup.language : "联网搜索"))
+                    Text(AssistantPreferences.recipient(lookup.provider, endpoint: lookup.endpoint) + "  ·  " + (lookup.mode == .translate ? lookup.language : (lookup.mode == .explain ? "本地解释 · 不联网搜索" : "联网搜索")))
                         .font(.subheadline).foregroundStyle(accent)
                     switch lookup.phase {
                     #if os(macOS) && MAC_APP_STORE
                     case .awaitingConsent:
                         Text("允许向 \(lookup.provider.title) 发送选中文字吗？").font(.headline)
-                        Text("每次你点翻译或搜索时，元阅会发送选中文字和模型、语言等必要参数。联网搜索可能将查询交给搜索服务。两项功能都可能产生 API 费用。你可随时在划词设置中撤销授权。")
+                        Text(lookup.provider.isLocal ? "仅向上方地址发送选中文字和必要参数。请确认服务没有转发请求。你可随时在设置中撤销授权。" : "每次你点翻译或搜索时，元阅会发送选中文字和模型、语言等必要参数。联网搜索可能将查询交给搜索服务。两项功能都可能产生 API 费用。你可随时在划词设置中撤销授权。")
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 16) {
                             Button("取消", action: close).buttonStyle(.bordered)
@@ -168,7 +189,7 @@ struct LookupBubble: View {
                     case .loading:
                         HStack(spacing: 12) {
                             ProgressView().controlSize(.small)
-                            Text(lookup.mode == .translate ? "正在翻译…" : "正在搜索…")
+                            Text(lookup.mode == .translate ? "正在翻译…" : (lookup.mode == .explain ? "正在解释…" : "正在搜索…"))
                         }
                         Button("取消") { lookup.cancel() }.frame(minHeight: 44)
                     case .failed(let problem):
@@ -178,7 +199,7 @@ struct LookupBubble: View {
                                 Label("重试", systemImage: "arrow.clockwise").frame(minHeight: 44)
                             }
                         }
-                        if [.missingKey, .invalidKey, .invalidModel, .keychain, .forbidden].contains(problem) {
+                        if lookup.provider.isLocal || [.missingKey, .invalidKey, .invalidModel, .keychain, .forbidden].contains(problem) {
                             Button("划词设置") { settings = true }.frame(minHeight: 44)
                         }
                     case .translated(let value):
