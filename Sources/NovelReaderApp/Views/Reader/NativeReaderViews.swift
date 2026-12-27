@@ -4,10 +4,11 @@ import UIKit
 import CoreText
 
 @MainActor
+@Observable
 final class ReaderLocation {
-    var anchor: Int
+    @ObservationIgnored var anchor: Int
     var fraction = 0.0
-    var capture: (() -> Void)?
+    @ObservationIgnored var capture: (() -> Void)?
     init(anchor: Int) { self.anchor = anchor }
 }
 
@@ -35,18 +36,17 @@ struct ReaderNativeContext {
 
 // Each native page owns its running title and folio. The drawing and measurement paths
 // use identical paths and the full chapter so continuation lines retain their indentation.
-private final class PrintedPage: UIView {
+private final class PrintedPage: SelectablePage {
     var containsImages = false
-    var textFrame: CTFrame?
     var ink = UIColor.label
     var heading = "", folio = "", progressLabel = ""
     var progress = 0.0
-    var column = CGSize.zero
 
     override func draw(_ rect: CGRect) {
         guard let ctx = UIGraphicsGetCurrentContext(), let textFrame else { return }
         let x = (bounds.width - column.width) / 2
         let top: CGFloat = 32
+        drawHighlight(in: ctx)
         ctx.saveGState()
         ctx.setFillColor(ink.cgColor)
         ctx.textMatrix = .identity
@@ -117,6 +117,7 @@ private final class SpreadCell: UICollectionViewCell {
 struct NativeReaderPagedView: UIViewRepresentable {
     let layout: ReaderViewportLayout
     let pagination: ReaderPagination
+    @Environment(\.readerLookup) private var lookup
     let context: ReaderNativeContext
     let document: ReaderDocument
 
@@ -201,6 +202,8 @@ struct NativeReaderPagedView: UIViewRepresentable {
             page.textFrame = framesetter.map {
                 CTFramesetterCreateFrame($0, CFRange(location: range.location, length: 0), path, nil)
             }
+            page.source = parent.document.text.string as NSString
+            page.lookup = parent.lookup
             page.containsImages = parent.document.containsImages
             page.ink = ctx.ink
             page.heading = index == 0 ? "" : ctx.chapter.title
@@ -300,6 +303,7 @@ final class ScrollReaderCanvas: UIView {
 struct NativeReaderScrollView: UIViewRepresentable {
     let document: ReaderDocument
     let layout: ReaderViewportLayout
+    @Environment(\.readerLookup) private var lookup
     let context: ReaderNativeContext
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -369,6 +373,15 @@ struct NativeReaderScrollView: UIViewRepresentable {
         private var armed = false
         private var twoFingerHandled = false
         init(_ parent: NativeReaderScrollView) { self.parent = parent }
+
+        func textView(_ textView: UITextView, editMenuForTextIn range: NSRange,
+                      suggestedActions: [UIMenuElement]) -> UIMenu? {
+            guard range.length > 0, NSMaxRange(range) <= textView.textStorage.length,
+                  let selected = textView.selectedTextRange else { return nil }
+            let value = (textView.textStorage.string as NSString).substring(with: range)
+            let actions = parent.lookup.actions(text: value, view: textView, rect: textView.firstRect(for: selected))
+            return UIMenu(children: actions + suggestedActions)
+        }
 
         @objc func tapped() {
             guard canvas?.text.selectedRange.length == 0 else { return }

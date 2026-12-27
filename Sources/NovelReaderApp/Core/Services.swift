@@ -1018,9 +1018,16 @@ struct WebDAVClient {
         }
 
         let (data, response) = try await URLSession.shared.data(for: request)
-        try Self.validate(response)
+        return try Self.directoryItems(data: data, response: response, path: path)
+    }
 
-        return WebDAVResponseParser(baseURL: path).parse(data: data)
+    static func directoryItems(data: Data, response: URLResponse, path: URL) throws -> [NASItem] {
+        try validate(response)
+        guard let http = response as? HTTPURLResponse, [200, 207].contains(http.statusCode) else {
+            throw AppServiceError.invalidResponse
+        }
+        // Some servers use 200 for PROPFIND, as do login pages. Check the DAV envelope.
+        return try WebDAVResponseParser(baseURL: path).parseDirectory(data: data)
     }
 
     func makeDirectory(connection: NASConnection, parentURL: URL, name: String) async throws {
@@ -1109,7 +1116,12 @@ struct WebDAVClient {
 final class WebDAVResponseParser: NSObject, XMLParserDelegate {
     private let baseURL: URL
     private var items: [NASItem] = []
-    private var currentElement = ""
+    private var depth = 0
+    private var sawMultistatus = false
+    private var inResponse = false
+    private var responseStatus: Int?
+    private var propertyStatuses: [Int] = []
+    private var failedStatus: Int?
     private var currentText = ""
     private var href = ""
     private var size: Int64?
@@ -1121,9 +1133,29 @@ final class WebDAVResponseParser: NSObject, XMLParserDelegate {
     }
 
     func parse(data: Data) -> [NASItem] {
+        (try? parseDirectory(data: data)) ?? []
+    }
+
+    func parseDirectory(data: Data) throws -> [NASItem] {
+        items.removeAll()
+        depth = 0
+        sawMultistatus = false
+        inResponse = false
+        failedStatus = nil
         let parser = XMLParser(data: data)
+        parser.shouldProcessNamespaces = true
+        parser.shouldResolveExternalEntities = false
         parser.delegate = self
-        parser.parse()
+        guard parser.parse(), parser.parserError == nil, sawMultistatus, depth == 0 else {
+            throw AppServiceError.invalidResponse
+        }
+        if items.isEmpty, let failedStatus {
+            switch failedStatus {
+            case 401: throw AppServiceError.unauthorized
+            case 403: throw AppServiceError.forbidden
+            default: throw AppServiceError.invalidResponse
+            }
+        }
         return items.sorted { lhs, rhs in
             if lhs.isDirectory != rhs.isDirectory {
                 return lhs.isDirectory && !rhs.isDirectory
@@ -1133,47 +1165,83 @@ final class WebDAVResponseParser: NSObject, XMLParserDelegate {
     }
 
     func parser(_ parser: XMLParser, didStartElement elementName: String, namespaceURI: String?, qualifiedName qName: String?, attributes attributeDict: [String: String] = [:]) {
-        currentElement = normalized(elementName)
+        depth += 1
         currentText = ""
-        if currentElement == "response" {
-            href = ""
-            size = nil
-            modifiedAt = nil
-            isCollection = false
-        }
-        if currentElement == "collection" {
+        if depth == 1 {
+            guard !sawMultistatus, namespaceURI == "DAV:", elementName == "multistatus" else {
+                parser.abortParsing()
+                return
+            }
+            sawMultistatus = true
+        } else if depth == 2 {
+            if elementName == "response" && namespaceURI == "DAV:" {
+                inResponse = true
+                responseStatus = nil
+                propertyStatuses.removeAll()
+                href = ""
+                size = nil
+                modifiedAt = nil
+                isCollection = false
+            } else if namespaceURI != "DAV:" || !["responsedescription", "sync-token"].contains(elementName) {
+                parser.abortParsing()
+            }
+        } else if inResponse && namespaceURI == "DAV:" && elementName == "collection" {
             isCollection = true
         }
     }
 
     func parser(_ parser: XMLParser, foundCharacters string: String) {
+        if depth == 1 && !string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            parser.abortParsing()
+            return
+        }
         currentText += string
     }
 
     func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
-        let element = normalized(elementName)
+        defer {
+            depth -= 1
+            currentText = ""
+        }
+        guard inResponse, namespaceURI == "DAV:" else { return }
         let text = currentText.trimmingCharacters(in: .whitespacesAndNewlines)
-        switch element {
-        case "href":
+        switch elementName {
+        case "href" where depth == 3:
             href = text
         case "getcontentlength":
             size = Int64(text)
         case "getlastmodified":
             modifiedAt = HTTPDateParser.date(from: text)
-        case "response":
-            appendCurrentItem()
+        case "status" where depth == 3 || depth == 4:
+            let fields = text.split(whereSeparator: \.isWhitespace)
+            guard fields.count >= 2, fields[0].hasPrefix("HTTP/"), let code = Int(fields[1]) else {
+                parser.abortParsing()
+                return
+            }
+            if depth == 3 { responseStatus = code } else { propertyStatuses.append(code) }
+        case "response" where depth == 2:
+            inResponse = false
+            // A 404 for one optional property is normal if another propstat succeeded.
+            let success = 200..<300
+            if let status = responseStatus, !success.contains(status) {
+                failedStatus = status
+            } else if let first = propertyStatuses.first, !propertyStatuses.contains(where: success.contains) {
+                failedStatus = first
+            } else {
+                appendCurrentItem(parser)
+            }
         default:
             break
         }
-        currentText = ""
     }
 
-    private func appendCurrentItem() {
-        guard let decoded = href.removingPercentEncoding,
-              let url = URL(string: decoded, relativeTo: baseURL)?.absoluteURL,
-              url.normalizedPath != baseURL.normalizedPath else {
+    private func appendCurrentItem(_ parser: XMLParser) {
+        guard !href.isEmpty, let decoded = href.removingPercentEncoding,
+              let url = URL(string: decoded, relativeTo: baseURL)?.absoluteURL else {
+            parser.abortParsing()
             return
         }
+        guard url.normalizedPath != baseURL.normalizedPath else { return }
         let trimmed = decoded.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         let fallbackName = trimmed.split(separator: "/").last.map(String.init) ?? decoded
         let name = url.lastPathComponent.isEmpty ? fallbackName : url.lastPathComponent
@@ -1186,10 +1254,6 @@ final class WebDAVResponseParser: NSObject, XMLParserDelegate {
                 modifiedAt: modifiedAt
             )
         )
-    }
-
-    private func normalized(_ name: String) -> String {
-        name.split(separator: ":").last.map(String.init) ?? name
     }
 }
 

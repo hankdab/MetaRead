@@ -1,5 +1,22 @@
 import SwiftUI
 
+enum CatalogSearchState: Equatable {
+    case disconnected, connecting, ready, searching, stopped, empty, results
+    case failed(String)
+
+    @MainActor
+    init(store: AppStore, refreshing: Bool, stopped: Bool) {
+        if store.novelConnection == nil { self = .disconnected }
+        else if refreshing { self = .connecting }
+        else if store.isNovelSearching { self = .searching }
+        else if let error = store.novelSearchError { self = .failed(error) }
+        else if !store.novelResults.isEmpty { self = .results }
+        else if stopped { self = .stopped }
+        else if store.hasNovelSearched { self = .empty }
+        else { self = .ready }
+    }
+}
+
 struct DiscoverView: View {
     @EnvironmentObject private var store: AppStore
     @State private var keyword = ""
@@ -8,6 +25,20 @@ struct DiscoverView: View {
     @State private var downloadBook: Book?
     @State private var operationError: String?
     @State private var showSettings = false
+    @State private var showAdd = false
+    @State private var showSources = false
+    @State private var showSourceManager = false
+    @State private var refreshID: UUID?
+    private var refreshing: Bool { refreshID != nil }
+    @State private var stopped = false
+
+    private var state: CatalogSearchState {
+        CatalogSearchState(store: store, refreshing: refreshing, stopped: stopped)
+    }
+
+    private var hasSources: Bool {
+        store.sources.contains(where: \.isEnabled)
+    }
 
     var body: some View {
         NavigationStack {
@@ -23,7 +54,10 @@ struct DiscoverView: View {
                             #endif
                             .onSubmit(search)
                         Button {
-                            if store.isNovelSearching { store.cancelNovelSearch() } else { search() }
+                            if store.isNovelSearching {
+                                store.cancelNovelSearch()
+                                stopped = true
+                            } else { search() }
                         } label: {
                             Image(systemName: store.isNovelSearching ? "stop.circle" : "arrow.right.circle.fill")
                                 .font(.title2).frame(width: 44, height: 44)
@@ -31,7 +65,7 @@ struct DiscoverView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(store.isNovelSearching ? "停止搜索" : "搜索")
                         .help(store.isNovelSearching ? "停止搜索" : "搜索")
-                        .disabled(!store.isNovelSearching && keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(refreshing || (!store.isNovelSearching && keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
                     }
                     .padding(.leading, 14)
                     .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 8))
@@ -39,7 +73,11 @@ struct DiscoverView: View {
                     .padding(.top, 12)
 
                     HStack {
-                        Text("\(store.novelResults.count) 条结果").font(.caption).foregroundStyle(AppTheme.mutedInk)
+                        if !store.novelResults.isEmpty {
+                            Text("\(store.novelResults.count) 条结果").font(.caption)
+                        } else if let connection = store.novelConnection {
+                            Text(connection.name).font(.caption).lineLimit(1)
+                        }
                         Spacer()
                         Menu {
                             Button("全部来源") { changeSite("") }
@@ -53,9 +91,11 @@ struct DiscoverView: View {
                             Label(store.novelSites.first(where: { $0.key == store.novelSelectedSite })?.displayName ?? "全部来源", systemImage: "line.3.horizontal.decrease")
                                 .font(.subheadline)
                         }
-                        .disabled(store.isNovelSearching)
+                        .frame(minHeight: 44)
+                        .disabled(store.isNovelSearching || refreshing || store.novelSites.isEmpty)
                     }
-                    .padding(.horizontal, 24).padding(.vertical, 14)
+                    .foregroundStyle(AppTheme.mutedInk)
+                    .padding(.horizontal, 24)
                     if store.isNovelSearching {
                         ProgressView().progressViewStyle(.linear).tint(AppTheme.ink)
                             .padding(.horizontal, 24).accessibilityLabel("正在搜索")
@@ -63,24 +103,9 @@ struct DiscoverView: View {
                 }
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 0) {
-                        if store.novelConnection == nil {
-                            ContentUnavailableView {
-                                Label("未连接阅读服务", systemImage: "server.rack")
-                            } actions: {
-                                Button { showSettings = true } label: { Label("添加服务", systemImage: "plus") }
-                                    .buttonStyle(.borderedProminent)
-                            }
-                            .frame(minHeight: 360)
-                        } else {
-                            if let error = store.novelSearchError {
-                                VStack(alignment: .leading, spacing: 10) {
-                                    Label(error, systemImage: "exclamationmark.circle").font(.callout)
-                                    Button { if keyword.isEmpty { Task { await store.refreshNovelSites() } } else { search() } } label: {
-                                        Label("重试", systemImage: "arrow.clockwise")
-                                    }
-                                }.padding(.vertical, 20)
-                            }
-                            if !store.novelSearchWarnings.isEmpty {
+                        searchFeedback
+                        if store.novelConnection != nil {
+                            if store.hasNovelSearched && !store.novelSearchWarnings.isEmpty {
                                 DisclosureGroup("部分来源未返回结果") {
                                     ForEach(store.novelSearchWarnings, id: \.self) { Text($0).font(.caption).padding(.vertical, 4) }
                                 }
@@ -90,11 +115,7 @@ struct DiscoverView: View {
                                 NovelSearchRow(group: group, read: { open($0, action: .read) }, add: { open($0, action: .add) }, download: { open($0, action: .download) })
                                 Divider()
                             }
-                            if store.novelResults.isEmpty && !store.isNovelSearching && store.novelSearchError == nil {
-                                ContentUnavailableView(store.hasNovelSearched ? "没有找到匹配书籍" : "搜索", systemImage: "text.magnifyingglass")
-                                    .frame(minHeight: 320)
-                            }
-                            if store.novelHasNextPage {
+                            if store.novelHasNextPage && store.novelSearchError == nil {
                                 Button { store.startNovelSearch(keyword: store.novelSearchKeyword, nextPage: true) } label: {
                                     Label("加载更多", systemImage: "arrow.down")
                                         .frame(maxWidth: .infinity, minHeight: 44)
@@ -124,7 +145,35 @@ struct DiscoverView: View {
                 }
                 #endif
             }
-            .task(id: store.novelConnection?.id) { await store.refreshNovelSites() }
+            .onChange(of: store.novelConnection) { _, _ in
+                stopped = false
+                refreshID = nil
+            }
+            .task(id: store.novelConnection) {
+                if store.novelConnection != nil && store.novelSites.isEmpty && !store.hasNovelSearched {
+                    await refreshSites()
+                }
+            }
+            .sheet(isPresented: $showAdd) { NovelConnectionEditor() }
+            .sheet(isPresented: $showSources) {
+                LegacySourceSearchView(initialKeyword: keyword, presentedAsSheet: true)
+                    #if os(macOS)
+                    .frame(minWidth: 480, minHeight: 540)
+                    #endif
+            }
+            .sheet(isPresented: $showSourceManager) {
+                NavigationStack {
+                    BookSourceManagementView()
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("完成") { showSourceManager = false }
+                            }
+                        }
+                }
+                #if os(macOS)
+                .frame(minWidth: 480, minHeight: 540)
+                #endif
+            }
             .sheet(isPresented: $showSettings) { NavigationStack { NovelServiceSettingsView() } }
             .sheet(item: $downloadBook) { NovelDownloadSheet(book: $0) }
             #if os(macOS)
@@ -138,13 +187,117 @@ struct DiscoverView: View {
         }
     }
 
+    @ViewBuilder private var searchFeedback: some View {
+        switch state {
+        case .disconnected:
+            ContentUnavailableView {
+                Label("尚未连接搜索服务", systemImage: "books.vertical")
+            } description: {
+                Text(hasSources ? "可直接使用已启用的书源，也可以添加 go-novel-dl 服务。" : "添加 go-novel-dl 服务，或导入自己的书源后搜索。")
+            } actions: {
+                Button { showAdd = true } label: { Label("添加服务", systemImage: "plus") }
+                    .buttonStyle(.borderedProminent)
+                    .tint(AppTheme.accent)
+                sourceButton
+            }
+            .frame(minHeight: 320)
+        case .connecting:
+            ProgressView("正在读取来源…")
+                .frame(maxWidth: .infinity, minHeight: 180)
+        case .failed(let error):
+            VStack(alignment: .leading, spacing: 12) {
+                Label(store.hasNovelSearched ? "搜索未完成" : "无法连接搜索服务", systemImage: "exclamationmark.circle")
+                    .font(.headline)
+                Text(error)
+                    .font(.callout).foregroundStyle(AppTheme.mutedInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button("重试", action: retry)
+                        .buttonStyle(.borderedProminent)
+                        .tint(AppTheme.accent)
+                    Button("检查服务") { showSettings = true }
+                        .buttonStyle(.bordered)
+                }
+                sourceButton
+            }
+            .padding(.vertical, 20)
+        case .stopped:
+            ContentUnavailableView {
+                Label("搜索已停止", systemImage: "stop.circle")
+            } actions: {
+                Button("重新搜索", action: retry)
+            }
+            .frame(minHeight: 220)
+        case .empty:
+            ContentUnavailableView {
+                Label("没有找到匹配的书", systemImage: "text.magnifyingglass")
+            } description: {
+                Text("可缩短书名，或改用作者姓名搜索。")
+            } actions: {
+                if !store.novelSelectedSite.isEmpty {
+                    Button("搜索全部来源") { changeSite("") }
+                } else {
+                    Button("修改关键词") { keywordFocused = true }
+                }
+                sourceButton
+            }
+            .frame(minHeight: 280)
+        case .ready:
+            ContentUnavailableView {
+                Label("查找一本书", systemImage: "book.closed")
+            } description: {
+                Text("输入书名、作者或作品链接。")
+            } actions: {
+                if hasSources { sourceButton }
+            }
+            .frame(minHeight: 250)
+        case .searching, .results:
+            EmptyView()
+        }
+    }
+
+    private var sourceButton: some View {
+        Button {
+            keywordFocused = false
+            if hasSources { showSources = true } else { showSourceManager = true }
+        } label: {
+            Label(hasSources ? "用已启用的书源搜索" : "管理备用书源", systemImage: "books.vertical")
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(AppTheme.accent)
+    }
+
+    private func refreshSites() async {
+        let request = UUID()
+        refreshID = request
+        await store.refreshNovelSites()
+        if refreshID == request { refreshID = nil }
+    }
+
+    private func retry() {
+        guard !refreshing else { return }
+        if store.hasNovelSearched {
+            stopped = false
+            keyword = store.novelSearchKeyword
+            store.startNovelSearch(keyword: keyword, nextPage: store.novelHasNextPage)
+        } else {
+            Task { await refreshSites() }
+        }
+    }
+
     private func search() {
+        guard !refreshing else { return }
+        stopped = false
         keywordFocused = false
         store.startNovelSearch(keyword: keyword)
     }
     private func changeSite(_ key: String) {
         store.novelSelectedSite = key
-        if store.hasNovelSearched && !keyword.isEmpty { search() }
+        if store.hasNovelSearched {
+            if keyword.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { keyword = store.novelSearchKeyword }
+            search()
+        }
     }
     private enum Action { case read, add, download }
     private func open(_ variant: NovelVariant, action: Action) {
@@ -210,9 +363,9 @@ private struct NovelSearchRow: View {
                     } else if downloadable {
                         Button { read(variant) } label: { Label("阅读", systemImage: "book") }
                             .buttonStyle(.borderedProminent)
-                        Button { add(variant) } label: { Image(systemName: onShelf ? "checkmark" : "plus").frame(width: 40, height: 44) }
+                        Button { add(variant) } label: { Image(systemName: onShelf ? "checkmark" : "plus").frame(width: 44, height: 44) }
                             .disabled(onShelf).accessibilityLabel(onShelf ? "已在书架" : "加入书架").help("加入书架")
-                        Button { download(variant) } label: { Image(systemName: "arrow.down.to.line").frame(width: 40, height: 44) }
+                        Button { download(variant) } label: { Image(systemName: "arrow.down.to.line").frame(width: 44, height: 44) }
                             .accessibilityLabel("下载").help("下载")
                     } else if let raw = variant.url, let url = URL(string: raw), ["http", "https"].contains(url.scheme ?? "") {
                         Link(destination: url) { Label("打开原站", systemImage: "arrow.up.right.square") }
@@ -273,7 +426,7 @@ struct NovelServiceSettingsView: View {
                     HStack(spacing: 12) {
                         Button { store.selectNovelConnection(connection.id) } label: {
                             Image(systemName: store.novelConnection?.id == connection.id ? "checkmark.circle.fill" : "circle")
-                                .frame(width: 32, height: 44)
+                                .frame(width: 44, height: 44)
                         }
                         .buttonStyle(.plain).accessibilityLabel("设为当前服务")
                         VStack(alignment: .leading, spacing: 5) {
@@ -281,9 +434,9 @@ struct NovelServiceSettingsView: View {
                             Text(connection.baseURL.absoluteString).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                         }
                         Spacer()
-                        Button { edit = connection } label: { Image(systemName: "pencil").frame(width: 32, height: 44) }
+                        Button { edit = connection } label: { Image(systemName: "pencil").frame(width: 44, height: 44) }
                             .buttonStyle(.plain).accessibilityLabel("编辑服务").help("编辑服务")
-                        Button(role: .destructive) { delete = connection } label: { Image(systemName: "trash").frame(width: 32, height: 44) }
+                        Button(role: .destructive) { delete = connection } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
                             .buttonStyle(.plain).accessibilityLabel("删除服务").help("删除服务")
                     }
                 }
@@ -367,7 +520,9 @@ struct NovelConnectionEditor: View {
         error = nil
         defer { testing = false }
         do {
-            guard let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)) else { throw NovelAPIError.message("服务地址无效") }
+            guard let url = NASAddress.resolve(kind: .goNovel, full: address) else {
+                throw NovelAPIError.message("请检查 HTTP 或 HTTPS 地址和端口。账号和密码请单独填写。")
+            }
             let normalized = try GoNovelClient.normalizedURL(url)
             let value = NASConnection(id: connection?.id ?? UUID(), name: name.isEmpty ? "go-novel-dl" : name, kind: .goNovel,
                                       baseURL: normalized, username: username, password: password, isEnabled: true)

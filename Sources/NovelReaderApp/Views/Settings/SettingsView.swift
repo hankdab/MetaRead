@@ -19,8 +19,9 @@ struct SettingsView: View {
         return store.readerTheme.fontDesign.title
     }
 
-    private var primaryConnection: NASConnection? {
-        store.nasConnections.first
+    private var statusMessage: String? {
+        let text = store.activityMessage.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty || text == "准备就绪" ? nil : text
     }
 
     var body: some View {
@@ -28,18 +29,19 @@ struct SettingsView: View {
             AppScreen {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        PageHeader(title: "设置", subtitle: store.activityMessage.isEmpty ? "准备就绪" : store.activityMessage)
+                        PageHeader(title: "设置", subtitle: statusMessage)
                             .padding(.top, 18)
 
                         serviceSummary
-                        NavigationLink { NASView() } label: { Label("NAS 与旧版阅读服务", systemImage: "externaldrive") }
                         sourceSummary
                         readingStyleCard
                         syncCard
                         backupCard
 
                     }
+                    .frame(maxWidth: 680)
                     .padding(.horizontal, 18)
+                    .frame(maxWidth: .infinity)
                     .padding(.bottom, 28)
                 }
             }
@@ -61,58 +63,76 @@ struct SettingsView: View {
     }
 
     private var serviceSummary: some View {
-        NavigationLink { NovelServiceSettingsView() } label: {
-            PremiumRow {
-                PremiumIcon(systemName: "externaldrive.connected.to.line.below.fill", tint: AppTheme.accent)
-            } content: {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(store.novelConnection?.name ?? "go-novel-dl 阅读服务")
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(AppTheme.ink)
-                    Text(store.novelConnection?.baseURL.absoluteString ?? "未配置")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.mutedInk)
-                        .lineLimit(2)
+        VStack(alignment: .leading, spacing: 9) {
+            PremiumSectionLabel(title: "阅读服务")
+            PremiumCard {
+                VStack(spacing: 0) {
+                    settingsLink("小说服务", detail: store.novelConnection?.name ?? "连接 go-novel-dl，搜索并阅读小说",
+                                 icon: "text.book.closed") {
+                        NovelServiceSettingsView()
+                    }
+                    RowDivider()
+                    settingsLink("NAS 与阅读服务器", detail: connectionDetail, icon: "externaldrive") {
+                        NASView()
+                    }
                 }
-            } trailing: {
-                Image(systemName: "chevron.right").foregroundStyle(AppTheme.mutedInk)
             }
         }
-        .buttonStyle(.plain)
+    }
+
+    private var connectionDetail: String {
+        let count = store.nasConnections.filter { $0.kind != .goNovel }.count
+        return count == 0 ? "同步 Reader 书架，或从 WebDAV 导入" : "已添加 \(count) 个连接"
     }
 
     private var sourceSummary: some View {
         VStack(alignment: .leading, spacing: 9) {
-            PremiumSectionLabel(title: "书源")
-            NavigationLink {
-                BookSourceManagementView()
-                    .environmentObject(store)
-            } label: {
-                PremiumCard {
-                    PremiumRow {
-                        PremiumIcon(systemName: "books.vertical.fill", tint: AppTheme.accent)
-                    } content: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("书源管理")
-                                .font(.headline.weight(.semibold))
-                                .foregroundStyle(AppTheme.ink)
-                            Text("导入、启用、编辑或删除书源")
-                                .font(.caption)
-                                .foregroundStyle(AppTheme.mutedInk)
-                        }
-                    } trailing: {
-                        HStack(spacing: 8) {
-                            SmallStatusChip(title: "\(enabledSourceCount)/\(store.sources.count)", tint: AppTheme.accent)
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(AppTheme.mutedInk)
-                        }
+            PremiumSectionLabel(title: "书源与检索")
+            PremiumCard {
+                VStack(spacing: 0) {
+                    settingsLink("翻译与联网搜索", detail: "设置服务商、翻译语言和 API Key",
+                                 icon: "character.book.closed") {
+                        ReadingAssistantSettings()
+                    }
+                    RowDivider()
+                    settingsLink("书源管理", detail: store.sources.isEmpty
+                                 ? "添加推荐书源，或导入自己的书源"
+                                 : "已启用 \(enabledSourceCount) 个，共 \(store.sources.count) 个",
+                                 icon: "books.vertical") {
+                        BookSourceManagementView()
+                    }
+                    RowDivider()
+                    settingsLink("备用书源搜索", detail: "用已启用的书源查找书名或作者",
+                                 icon: "magnifyingglass") {
+                        LegacySourceSearchView()
                     }
                 }
             }
-            .buttonStyle(.plain)
-            NavigationLink { LegacySourceSearchView() } label: { Label("旧版书源搜索", systemImage: "magnifyingglass") }
         }
+    }
+
+    private func settingsLink<Destination: View>(
+        _ title: String, detail: String, icon: String, @ViewBuilder destination: () -> Destination
+    ) -> some View {
+        NavigationLink(destination: destination()) {
+            PremiumRow {
+                PremiumIcon(systemName: icon)
+            } content: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).font(.headline).foregroundStyle(AppTheme.ink)
+                    Text(detail).font(.subheadline).foregroundStyle(AppTheme.mutedInk)
+                }
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            } trailing: {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(AppTheme.mutedInk)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private var readingStyleCard: some View {
@@ -289,146 +309,61 @@ struct BookSourceManagementView: View {
     @State private var showingDeleteAllConfirmation = false
     @State private var sourcePendingDeletion: BookSource?
     @State private var remoteSourceURL = ""
+    @State private var request: RemoteImport?
+    @State private var failedRequest: RemoteImport?
+    @State private var remoteMessage = ""
+    @State private var localMessage = ""
+    @State private var fileImportFailed = false
+    @State private var showPacks = false
+    @FocusState private var enteringURL: Bool
+
+    private struct RemoteImport: Equatable {
+        let value: String
+        var packName: String?
+    }
+
+    private var enabledCount: Int { store.sources.filter(\.isEnabled).count }
+    private var canImportLink: Bool {
+        request == nil && !remoteSourceURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         Form {
-            Section("概览") {
-                HStack {
-                    Label("启用书源", systemImage: "checkmark.circle")
-                    Spacer()
-                    Text("\(store.sources.filter(\.isEnabled).count)/\(store.sources.count)")
-                        .foregroundStyle(.secondary)
-                }
-                Button {
-                    store.enableOnlyBuiltInBookSources()
-                } label: {
-                    Label("仅启用推荐书源", systemImage: "speedometer")
-                }
-                Button(role: .destructive) {
-                    store.setAllSourcesEnabled(false)
-                } label: {
-                    Label("停用全部书源", systemImage: "pause.circle")
-                }
-                Button(role: .destructive) {
-                    showingDeleteAllConfirmation = true
-                } label: {
-                    Label("删除全部书源", systemImage: "trash")
-                }
-                .disabled(store.sources.isEmpty)
-            }
-
-            Section("操作") {
-                Button {
-                    store.installBuiltInBookSources()
-                } label: {
-                    Label("推荐书源", systemImage: "sparkles")
-                }
-                Button {
-                    sourceEditor = .add
-                } label: {
-                    Label("新增", systemImage: "plus")
-                }
-                Button {
-                    isSourceImporterPresented = true
-                } label: {
-                    Label("导入 JSON/Legado", systemImage: "square.and.arrow.down")
-                }
-            }
-
-            Section("远程书源") {
-                HStack {
-                    TextField("https://...", text: $remoteSourceURL)
-                        .textFieldStyle(.roundedBorder)
-                        .autocorrectionDisabled()
-                    Button {
-                        let value = remoteSourceURL
-                        Task {
-                            await store.importBookSourceURL(value)
-                            remoteSourceURL = ""
-                        }
-                    } label: {
-                        Label("导入", systemImage: "link.badge.plus")
-                    }
-                    .disabled(remoteSourceURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .buttonStyle(.borderless)
-                }
-
-                ForEach(RemoteBookSourcePacks.all) { pack in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(pack.name)
-                            Text(pack.detail)
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button {
-                            Task { await store.importBookSourceURL(pack.url.absoluteString) }
-                        } label: {
-                            Label("导入", systemImage: "square.and.arrow.down")
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                }
-            }
-
-            Section("已安装书源") {
-                ForEach($store.sources) { $source in
-                    HStack(spacing: 12) {
-                        Toggle(isOn: $source.isEnabled) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(source.name)
-                                Text(source.baseURL.host ?? source.baseURL.absoluteString)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .onChange(of: source.isEnabled) { _, _ in
-                            store.save()
-                        }
-
-                        Menu {
-                            Button {
-                                sourceEditor = .edit(source)
-                            } label: {
-                                Label("编辑", systemImage: "pencil")
-                            }
-                            Button(role: .destructive) {
-                                sourcePendingDeletion = source
-                            } label: {
-                                Label("删除", systemImage: "trash")
-                            }
-                        } label: {
-                            Image(systemName: "ellipsis.circle")
-                                .font(.title3)
-                                .foregroundStyle(.secondary)
-                                .frame(width: 32, height: 32)
-                        }
-                        .buttonStyle(.borderless)
-                    }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                        Button(role: .destructive) {
-                            sourcePendingDeletion = source
-                        } label: {
-                            Label("删除", systemImage: "trash")
-                        }
-                        Button {
-                            sourceEditor = .edit(source)
-                        } label: {
-                            Label("编辑", systemImage: "pencil")
-                        }
-                        .tint(AppTheme.accent)
-                    }
-                }
+            addSources
+                .disabled(request != nil)
+            remoteSources
+            if !store.sources.isEmpty {
+                installedSources
+                    .disabled(request != nil)
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("书源管理")
-        .fileImporter(isPresented: $isSourceImporterPresented, allowedContentTypes: [.json], allowsMultipleSelection: false) { result in
-            guard case .success(let urls) = result, let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else { return }
-            defer { url.stopAccessingSecurityScopedResource() }
-            if let data = try? Data(contentsOf: url) {
-                store.importBookSourceJSON(data)
+        .platformInlineNavigationTitle()
+        .task(id: request) {
+            guard let action = request else { return }
+            let success = await store.importBookSourceURL(action.value)
+            guard !Task.isCancelled, request == action else { return }
+            request = nil
+            failedRequest = success ? nil : action
+            remoteMessage = store.activityMessage
+            if success && action.packName == nil { remoteSourceURL = "" }
+        }
+        .onDisappear { request = nil }
+        .fileImporter(isPresented: $isSourceImporterPresented, allowedContentTypes: [.json, .plainText],
+                      allowsMultipleSelection: false) { result in
+            do {
+                guard let url = try result.get().first else { return }
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                store.importBookSourceJSON(try Data(contentsOf: url))
+                fileImportFailed = !store.activityMessage.hasPrefix("已导入 ") || store.activityMessage == "已导入 0 个书源"
+                localMessage = fileImportFailed ? "未发现可用书源。请选择元阅或 Legado 格式的 JSON 文件。" : store.activityMessage
+            } catch CocoaError.userCancelled {
+                return
+            } catch {
+                fileImportFailed = true
+                localMessage = "无法读取文件，请检查文件是否已下载并允许元阅访问。"
             }
         }
         .sheet(item: $sourceEditor) { presentation in
@@ -444,6 +379,9 @@ struct BookSourceManagementView: View {
         .confirmationDialog("删除全部书源？", isPresented: $showingDeleteAllConfirmation, titleVisibility: .visible) {
             Button("删除全部书源", role: .destructive) {
                 store.deleteAllBookSources()
+                localMessage = ""
+                remoteMessage = ""
+                failedRequest = nil
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -464,12 +402,205 @@ struct BookSourceManagementView: View {
             if let source = sourcePendingDeletion {
                 Button("删除 \(source.name)", role: .destructive) {
                     store.deleteBookSource(source)
+                    localMessage = ""
+                    remoteMessage = ""
+                    failedRequest = nil
                     sourcePendingDeletion = nil
                 }
             }
             Button("取消", role: .cancel) {}
         } message: {
             Text("删除后不会影响已经加入书架的书籍。")
+        }
+    }
+
+    private var addSources: some View {
+        Section {
+            if store.sources.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("还没有书源").font(.headline)
+                    Text("添加书源后，就能在备用书源搜索中查找在线书籍。本地阅读无需书源。")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            }
+            Button {
+                store.installBuiltInBookSources()
+                fileImportFailed = false
+                localMessage = store.activityMessage
+            } label: {
+                Label("添加推荐书源", systemImage: "books.vertical")
+            }
+            Button {
+                isSourceImporterPresented = true
+            } label: {
+                Label(fileImportFailed ? "重新选择书源文件" : "导入 JSON / Legado 文件",
+                      systemImage: "square.and.arrow.down")
+            }
+            Button {
+                sourceEditor = .add
+            } label: {
+                Label("手动添加书源", systemImage: "plus")
+            }
+            if !localMessage.isEmpty {
+                Label(localMessage, systemImage: fileImportFailed ? "exclamationmark.circle" : "checkmark.circle")
+                    .font(.callout)
+                    .foregroundStyle(fileImportFailed ? AppTheme.destructive : AppTheme.ink)
+            }
+        } header: {
+            Text("添加书源")
+        }
+    }
+
+    private var remoteSources: some View {
+        Section {
+            TextField("书源链接", text: $remoteSourceURL, prompt: Text("https:// 或 legado://"))
+                .autocorrectionDisabled()
+                #if os(iOS)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .submitLabel(.go)
+                #endif
+                .focused($enteringURL)
+                .disabled(request != nil)
+                .onSubmit { if canImportLink { startImport(RemoteImport(value: remoteSourceURL)) } }
+                .onChange(of: remoteSourceURL) { _, newValue in
+                    if failedRequest != nil || !newValue.isEmpty {
+                        failedRequest = nil
+                        remoteMessage = ""
+                    }
+                }
+            if let request {
+                ProgressView(request.packName.map { "正在导入 \($0)" } ?? "正在导入书源")
+                Button("取消导入", role: .cancel) {
+                    self.request = nil
+                    remoteMessage = "已取消导入"
+                }
+            } else {
+                if !remoteMessage.isEmpty {
+                    Label(remoteMessage, systemImage: failedRequest == nil ? "checkmark.circle" : "exclamationmark.circle")
+                        .font(.callout)
+                        .foregroundStyle(failedRequest == nil ? AppTheme.ink : AppTheme.destructive)
+                }
+                if let failedRequest {
+                    Button {
+                        startImport(failedRequest)
+                    } label: {
+                        Label(failedRequest.packName.map { "重试导入 \($0)" } ?? "重试导入", systemImage: "arrow.clockwise")
+                    }
+                }
+                if failedRequest == nil || failedRequest?.packName != nil {
+                    Button {
+                        startImport(RemoteImport(value: remoteSourceURL))
+                    } label: {
+                        Label("从链接导入", systemImage: "link.badge.plus")
+                    }
+                    .disabled(!canImportLink)
+                }
+            }
+            DisclosureGroup("浏览远程书源包", isExpanded: $showPacks) {
+                ForEach(RemoteBookSourcePacks.all) { pack in
+                    Button {
+                        startImport(RemoteImport(value: pack.url.absoluteString, packName: pack.name))
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(pack.name)
+                                Text(pack.detail).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.down.circle")
+                        }
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("导入 \(pack.name)，\(pack.detail)")
+                }
+            }
+            .disabled(request != nil)
+        } header: {
+            Text("远程导入")
+        } footer: {
+            Text("请只导入可信来源的书源。导入时会更新同名书源。")
+        }
+    }
+
+    private func startImport(_ action: RemoteImport) {
+        guard request == nil else { return }
+        enteringURL = false
+        localMessage = ""
+        fileImportFailed = false
+        showPacks = false
+        failedRequest = nil
+        remoteMessage = ""
+        request = action
+    }
+
+    private var installedSources: some View {
+        Section {
+            HStack {
+                Text("已启用 \(enabledCount) 个，共 \(store.sources.count) 个")
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Menu("批量管理") {
+                    Button("仅启用推荐书源") { store.enableOnlyBuiltInBookSources() }
+                    Button("停用全部书源") { store.setAllSourcesEnabled(false) }
+                        .disabled(enabledCount == 0)
+                    Button("删除全部书源", role: .destructive) { showingDeleteAllConfirmation = true }
+                }
+                .frame(minHeight: 44)
+            }
+            ForEach($store.sources) { $source in
+                HStack(spacing: 12) {
+                    Toggle(isOn: $source.isEnabled) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(source.name)
+                            Text(source.baseURL.host ?? "未指定站点")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .onChange(of: source.isEnabled) { _, _ in
+                        store.save()
+                    }
+
+                    Menu {
+                        Button {
+                            sourceEditor = .edit(source)
+                        } label: {
+                            Label("编辑", systemImage: "pencil")
+                        }
+                        Button(role: .destructive) {
+                            sourcePendingDeletion = source
+                        } label: {
+                            Label("删除", systemImage: "trash")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                            .font(.title3)
+                            .foregroundStyle(.secondary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("\(source.name) 的操作")
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) {
+                        sourcePendingDeletion = source
+                    } label: {
+                        Label("删除", systemImage: "trash")
+                    }
+                    Button {
+                        sourceEditor = .edit(source)
+                    } label: {
+                        Label("编辑", systemImage: "pencil")
+                    }
+                    .tint(AppTheme.accent)
+                }
+            }
+        } header: {
+            Text("已安装书源")
         }
     }
 }
@@ -523,6 +654,14 @@ struct BookSourceEditorView: View {
     @State private var chapterURLSelector: String
     @State private var contentSelector: String
     @State private var replacements: [ReplacementRule]
+    private var siteURL: URL? {
+        let value = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let editingSource, value == editingSource.baseURL.absoluteString { return editingSource.baseURL }
+        guard let url = URL(string: value),
+              let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+              let host = url.host, !host.isEmpty else { return nil }
+        return url
+    }
 
     init(source: BookSource? = nil) {
         editingSource = source
@@ -544,10 +683,24 @@ struct BookSourceEditorView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("基本信息") {
+                Section {
                     TextField("名称", text: $name)
-                    TextField("站点地址", text: $baseURL)
+                    TextField("站点地址", text: $baseURL, prompt: Text("https://example.com"))
+                        .autocorrectionDisabled()
+                        #if os(iOS)
+                        .keyboardType(.URL)
+                        .textInputAutocapitalization(.never)
+                        #endif
                     Toggle("启用书源", isOn: $isEnabled)
+                } header: {
+                    Text("基本信息")
+                } footer: {
+                    if !baseURL.isEmpty && siteURL == nil {
+                        Text("请填写以 https:// 或 http:// 开头的完整站点地址。")
+                            .foregroundStyle(AppTheme.destructive)
+                    } else if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || siteURL == nil {
+                        Text("填写书源名称和站点地址后即可保存。")
+                    }
                 }
                 Section("搜索") {
                     TextField("搜索路径", text: $searchPath)
@@ -571,8 +724,7 @@ struct BookSourceEditorView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("保存") {
                         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let trimmedBaseURL = baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard let url = URL(string: trimmedBaseURL), !trimmedName.isEmpty else { return }
+                        guard let url = siteURL, !trimmedName.isEmpty else { return }
                         var source = BookSource(
                             name: trimmedName,
                             baseURL: url,
@@ -596,6 +748,7 @@ struct BookSourceEditorView: View {
                         store.saveBookSource(source)
                         dismiss()
                     }
+                    .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || siteURL == nil)
                 }
             }
             .padding()

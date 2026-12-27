@@ -1,6 +1,13 @@
 import Foundation
 import SwiftUI
 
+enum NASBrowseState: Equatable {
+    case idle
+    case loading(UUID)
+    case loaded
+    case failed(String)
+}
+
 extension AppStore {
     func importPlainText(title: String, author: String, text: String, sourceName: String) {
         let parsed = PlainTextBookParser().parse(title: title, author: author, text: text)
@@ -29,21 +36,24 @@ extension AppStore {
         }
     }
 
-    func importLocalFile(_ url: URL) {
+    @discardableResult
+    func importLocalFile(_ url: URL) -> String? {
         do {
             let cachedURL = try cache.copyLocalFile(url)
             let book = try buildImportedBook(from: cachedURL, defaultAuthor: "本地文件", sourceName: "本地")
             if isLibraryLoading {
                 pendingFileImports.append(book)
-                return
+                return nil
             }
             books.insert(book, at: 0)
             selectedBook = book
             activityMessage = "已导入 \(book.format.rawValue.uppercased())：\(book.title)"
             save()
             Task { try? await flushScheduledSave() }
+            return nil
         } catch {
             activityMessage = "导入失败：\(error.localizedDescription)"
+            return error.localizedDescription
         }
     }
 
@@ -118,28 +128,56 @@ extension AppStore {
     }
 
     func browseNAS(_ connection: NASConnection, path: URL) async {
+        await browseNAS(connection) {
+            try await webDAVClient.listDirectory(connection: connection, path: path)
+        }
+    }
+
+    func browseNAS(_ connection: NASConnection, listDirectory: @MainActor () async throws -> [NASItem]) async {
+        let request = UUID()
+        nasBrowseState = .loading(request)
+        nasItems = []
         activityMessage = "正在连接 \(connection.name)"
         do {
-            nasItems = try await webDAVClient.listDirectory(connection: connection, path: path)
+            let items = try await listDirectory()
                 .sorted { lhs, rhs in
                     if lhs.isDirectory != rhs.isDirectory {
                         return lhs.isDirectory && !rhs.isDirectory
                     }
                     return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
                 }
-            activityMessage = "\(connection.name) 返回 \(nasItems.count) 个项目"
-        } catch AppServiceError.unauthorized {
-            nasItems = []
-            activityMessage = AppServiceError.unauthorized.localizedDescription
-        } catch AppServiceError.forbidden {
-            nasItems = []
-            activityMessage = AppServiceError.forbidden.localizedDescription
-        } catch AppServiceError.unsupportedProtocol(let name) {
-            nasItems = []
-            activityMessage = "\(name) 需要接入对应原生客户端库；当前可先使用 WebDAV，侧载版后续可挂 SMB/SFTP 适配器"
+            try Task.checkCancellation()
+            guard nasBrowseState == .loading(request) else { return }
+            nasItems = items
+            activityMessage = "\(connection.name) 返回 \(items.count) 个项目"
+            nasBrowseState = .loaded
         } catch {
-            nasItems = NASPreviewFactory.previewItems(baseURL: path)
-            activityMessage = "无法连接 NAS，已显示预览数据：\(error.localizedDescription)"
+            guard nasBrowseState == .loading(request) else { return }
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                nasBrowseState = .idle
+                activityMessage = ""
+                return
+            }
+            let message: String
+            switch error {
+            case AppServiceError.unauthorized:
+                message = "登录失败，请检查用户名和密码。"
+            case AppServiceError.forbidden:
+                message = "没有权限读取此目录，请检查账号权限或修改目录。"
+            case AppServiceError.invalidResponse:
+                message = "服务没有返回有效的 WebDAV 目录，请检查地址是否指向文件目录。"
+            case let error as URLError where error.code == .timedOut:
+                message = "连接超时，请检查网络后重试。"
+            case let error as URLError where [.serverCertificateUntrusted, .serverCertificateHasBadDate,
+                                              .serverCertificateHasUnknownRoot, .secureConnectionFailed].contains(error.code):
+                message = "无法建立安全连接，请检查服务证书和设备时间。"
+            case is AppServiceError:
+                message = error.localizedDescription
+            default:
+                message = "无法连接书库，请检查网络、服务地址和端口后重试。"
+            }
+            nasBrowseState = .failed(message)
+            activityMessage = message
         }
     }
 

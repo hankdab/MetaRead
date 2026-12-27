@@ -11,6 +11,7 @@ final class AppStore: ObservableObject {
     @Published var searchResults: [SearchResult] = []
     @Published var librarySearchHits: [LibrarySearchHit] = []
     @Published var nasItems: [NASItem] = []
+    @Published var nasBrowseState: NASBrowseState = .idle
     @Published var discoveredNASServices: [NASDiscoveryResult] = []
     @Published var activityMessage = ""
     @Published var isLibraryLoading = true
@@ -489,26 +490,55 @@ final class AppStore: ObservableObject {
         }
     }
 
-    func importBookSourceURL(_ value: String) async {
-        guard let url = normalizedBookSourceImportURL(value) else {
-            activityMessage = "书源链接无效"
-            return
+    @discardableResult
+    func importBookSourceURL(_ value: String, session: URLSession = .shared) async -> Bool {
+        guard let url = normalizedBookSourceImportURL(value),
+              let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
+              let host = url.host, !host.isEmpty else {
+            activityMessage = "无法识别链接，请填写完整的 HTTP、HTTPS 或 Legado 书源地址。"
+            return false
         }
 
         activityMessage = "正在导入远程书源"
         do {
-            var request = URLRequest(url: url)
+            var request = URLRequest(url: url, timeoutInterval: 30)
             request.setValue("Mozilla/5.0 AppleWebKit YuanYue", forHTTPHeaderField: "User-Agent")
-            let (data, response) = try await URLSession.shared.data(for: request)
-            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                throw AppServiceError.invalidResponse
+            let (data, response) = try await session.data(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse else { throw AppServiceError.invalidResponse }
+            switch http.statusCode {
+            case 200..<300: break
+            case 401, 403:
+                activityMessage = "书源拒绝访问，请确认链接的访问权限。"
+                return false
+            case 404, 410:
+                activityMessage = "找不到书源，请检查链接是否过期。"
+                return false
+            default:
+                activityMessage = "书源服务返回 HTTP \(http.statusCode)，请稍后重试。"
+                return false
             }
             let importedSources = try decodeBookSources(data)
+            guard !importedSources.isEmpty else {
+                activityMessage = "链接中没有可导入的书源，请更换链接。"
+                return false
+            }
+            try Task.checkCancellation()
             upsertBookSources(importedSources)
             activityMessage = "已从远程导入 \(importedSources.count) 个书源"
             save()
+            return true
         } catch {
-            activityMessage = "远程书源导入失败：\(error.localizedDescription)"
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                if activityMessage == "正在导入远程书源" { activityMessage = "已取消导入" }
+            } else if error is DecodingError {
+                activityMessage = "内容格式不正确，请提供元阅或 Legado 的 JSON 书源链接。"
+            } else if (error as? URLError)?.code == .timedOut {
+                activityMessage = "连接超时，请检查网络后重试。"
+            } else {
+                activityMessage = "无法导入书源，请检查网络和链接后重试。"
+            }
+            return false
         }
     }
 

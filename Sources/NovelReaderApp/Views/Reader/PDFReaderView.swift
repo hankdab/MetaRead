@@ -4,6 +4,7 @@ import SwiftUI
 struct PDFReaderView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let book: Book
     let initialChapterIndex: Int?
     let close: () -> Void
@@ -88,13 +89,18 @@ struct PDFReaderView: View {
                                                return book.chapters.indices.contains(chapter) ? book.chapters[chapter].title : ""
                                            }, mode: theme.readingMode, showsScrubber: $showsScrubber, isScrubbing: $isScrubbing,
                                            interact: resetHUDTimer, close: close, catalog: { catalog = true },
-                                           toggleMode: toggleMode, style: { style = true }, jump: go)
+                                           toggleMode: toggleMode, style: { style = true }, jump: go,
+                                           hasCatalog: !book.chapters.isEmpty)
                     }
                 } else if attemptedOpen {
                     VStack(spacing: 16) {
                         EmptyStateView(systemImage: "doc.questionmark", title: "无法打开 PDF",
                                        subtitle: "本地原文件缺失或无法读取，请重新导入。")
-                        Button("返回书架", action: close)
+                        Button(action: close) {
+                            Label("返回书架", systemImage: "chevron.backward")
+                                .frame(minHeight: 44)
+                        }
+                        .buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else { ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity) }
             }
@@ -142,7 +148,7 @@ struct PDFReaderView: View {
 
     private func setHUDVisible(_ visible: Bool) {
         resetHUDTimer()
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             showsHUD = visible
             if !visible { showsScrubber = false }
         }
@@ -160,7 +166,7 @@ struct PDFReaderView: View {
     }
 
     private func fraction(_ index: Int, _ count: Int) -> Double {
-        count <= 1 ? 1 : Double(index) / Double(count - 1)
+        ReaderProgressDisplay.fraction(index: index, count: count, chapterFraction: nil)
     }
 
     private func record(_ index: Int) {
@@ -190,11 +196,32 @@ private final class FittedPDFView: PDFView {
     private var lastAutoScale: CGFloat = 0
 
     #if os(iOS)
+    var lookup = LookupAction()
+    override func buildMenu(with builder: any UIMenuBuilder) {
+        super.buildMenu(with: builder)
+        guard builder.system == UIMenuSystem.context, let selection = currentSelection,
+              let text = selection.string, let page = selection.pages.first else { return }
+        let rect = convert(selection.bounds(for: page), from: page)
+        let items = lookup.actions(text: text, view: self, rect: rect)
+        guard !items.isEmpty else { return }
+        builder.insertChild(UIMenu(options: .displayInline, children: items), atStartOfMenu: .root)
+    }
     override func layoutSubviews() {
         super.layoutSubviews()
         refitIfNeeded()
     }
     #else
+    let presenter = MacLookupPresenter()
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let base = super.menu(for: event)
+        guard let selection = currentSelection, let text = selection.string,
+              let page = selection.pages.first else { return base }
+        return presenter.extend(base, text: text, source: self, rect: convert(selection.bounds(for: page), from: page))
+    }
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil { presenter.close() }
+        super.viewWillMove(toWindow: newWindow)
+    }
     override func layout() {
         super.layout()
         refitIfNeeded()
@@ -218,6 +245,9 @@ private final class FittedPDFView: PDFView {
 }
 
 private struct NativePDF {
+    #if os(iOS)
+    @Environment(\.readerLookup) var lookup
+    #endif
     let document: PDFDocument
     let mode: ReaderReadingMode
     let spread: Bool
@@ -264,6 +294,11 @@ private struct NativePDF {
         coordinator.changed = changed
         coordinator.configuring = true
         defer { coordinator.configuring = false }
+        #if os(iOS)
+        view.lookup = lookup
+        #else
+        view.presenter.dark = ["#161719", "#1B1D1F"].contains(paper.uppercased())
+        #endif
         let display: PDFDisplayMode = spread ? (mode == .paged ? .twoUp : .twoUpContinuous)
                                              : (mode == .paged ? .singlePage : .singlePageContinuous)
         let newDocument = view.document !== document

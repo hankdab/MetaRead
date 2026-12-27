@@ -3,6 +3,34 @@ import XCTest
 @testable import NovelReaderApp
 
 final class ReaderPaginationAndLayoutTests: XCTestCase {
+    func testProgressPanelShowsTheFractionReadWithinTheChapter() {
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 0, count: 1, chapterFraction: 0), 0)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 0, count: 1, chapterFraction: 0.42), 0.42)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 1, count: 3, chapterFraction: 0.5), 0.5)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 2, count: 3, chapterFraction: 0), 2.0 / 3)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 2, count: 3, chapterFraction: 1), 1)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: -1, count: 0, chapterFraction: 0), 0)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 0, count: 3, chapterFraction: .nan), 0)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 20, count: 2, chapterFraction: 2), 1)
+    }
+
+    func testProgressPanelPreservesPDFPageProgress() {
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 0, count: 1, chapterFraction: nil), 1)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 1, count: 3, chapterFraction: nil), 0.5)
+        XCTAssertEqual(ReaderProgressDisplay.fraction(index: 2, count: 3, chapterFraction: nil), 1)
+    }
+
+    func testReaderRecoveryMessagesDistinguishLocalAndNetworkSources() {
+        for missingCatalog in [true, false] {
+            for format in [BookFormat.txt, .epub] {
+                let guidance = ReaderEmptyCopy.guidance(format: format, missingCatalog: missingCatalog)
+                XCTAssertFalse(guidance.contains("服务器"))
+                XCTAssertTrue(guidance.contains("导入"))
+            }
+            XCTAssertTrue(ReaderEmptyCopy.guidance(format: .web, missingCatalog: missingCatalog).contains("书源"))
+        }
+    }
+
     private func chapter(_ content: String) -> Chapter {
         Chapter(index: 0, title: "卷一　入山", url: nil, localText: content, isDownloaded: true)
     }

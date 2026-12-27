@@ -52,15 +52,17 @@ struct ShelfView: View {
             }
         }
         .alert("导入失败", isPresented: Binding(get: { importError != nil }, set: { if !$0 { importError = nil } })) {
-            Button("好") { importError = nil }
+            Button("重新选择") { importError = nil; isImporterPresented = true }
+            Button("取消", role: .cancel) { importError = nil }
         } message: { Text(importError ?? "") }
         .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: [.pdf, .plainText, UTType(filenameExtension: "epub") ?? .data]) { result in
             do {
                 let url = try result.get()
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                store.importLocalFile(url)
-            } catch { importError = error.localizedDescription }
+                importError = store.importLocalFile(url)
+            } catch CocoaError.userCancelled { return }
+            catch { importError = error.localizedDescription }
         }
         .onAppear { restoreSelection() }
         .onChange(of: store.isLibraryLoading) { _, _ in restoreSelection() }
@@ -84,8 +86,10 @@ struct ShelfView: View {
             .platformInlineNavigationTitle()
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    Button { showSearch.toggle(); if !showSearch { searchText = "" } } label: { Image(systemName: "magnifyingglass") }
-                        .accessibilityLabel("搜索书架").help("搜索书架")
+                    if !store.books.isEmpty || showSearch {
+                        Button { showSearch.toggle(); if !showSearch { searchText = "" } } label: { Image(systemName: "magnifyingglass") }
+                            .accessibilityLabel(showSearch ? "收起搜索" : "搜索书架").help("搜索书架")
+                    }
                     Button { isImporterPresented = true } label: { Image(systemName: "plus") }
                         .accessibilityLabel("导入书籍").help("导入书籍")
                 }
@@ -102,14 +106,17 @@ struct ShelfView: View {
             }
             if store.isLibraryLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if store.books.isEmpty {
+                EmptyShelf { isImporterPresented = true }
             } else if filteredBooks.isEmpty {
                 ContentUnavailableView {
-                    Label(store.books.isEmpty ? "书架是空的" : "没有匹配书籍", systemImage: "books.vertical")
+                    Label("没有匹配的书", systemImage: "magnifyingglass")
                         .font(.shelfSong(21, relativeTo: .title2))
+                } description: {
+                    Text("试试更短的书名，或改用作者名搜索。")
                 } actions: {
-                    if !searchText.isEmpty { Button("清除搜索") { searchText = "" } }
-                }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Button("清除搜索") { searchText = "" }.frame(minHeight: 44)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 SpineShelf(books: filteredBooks, selectedID: $selectedBookID,
                            read: openReader, details: { detailBook = $0 }, delete: { deleteCandidate = $0 })

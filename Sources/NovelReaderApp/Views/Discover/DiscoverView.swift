@@ -2,7 +2,15 @@ import SwiftUI
 
 struct LegacySourceSearchView: View {
     @EnvironmentObject private var store: AppStore
-    @State private var keyword = ""
+    @Environment(\.dismiss) private var dismiss
+    @State private var keyword: String
+    private let presentedAsSheet: Bool
+
+    init(initialKeyword: String = "", presentedAsSheet: Bool = false) {
+        _keyword = State(initialValue: initialKeyword)
+        self.presentedAsSheet = presentedAsSheet
+    }
+
     @FocusState private var isKeywordFocused: Bool
 
     private var enabledSourceCount: Int {
@@ -17,7 +25,18 @@ struct LegacySourceSearchView: View {
                         header
                             .padding(.top, 18)
 
-                        searchCard
+                        if enabledSourceCount == 0 && !store.isSourceSearching {
+                            NavigationLink {
+                                BookSourceManagementView()
+                            } label: {
+                                Label("管理书源", systemImage: "books.vertical")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(AppTheme.accent)
+                        } else {
+                            searchCard
+                        }
 
                         if store.isSourceSearching {
                             SearchProgressCard(
@@ -31,7 +50,7 @@ struct LegacySourceSearchView: View {
                         if store.searchResults.isEmpty && !store.isSourceSearching {
                             PremiumCard {
                                 EmptyStateView(
-                                    systemImage: "sparkle.magnifyingglass",
+                                    systemImage: "text.magnifyingglass",
                                     title: "搜索一本小说",
                                     subtitle: enabledSourceCount == 0 ? "先导入或启用书源，再搜索书名、作者或关键词。" : "会并发搜索已启用书源，结果会逐条出现。"
                                 )
@@ -59,6 +78,11 @@ struct LegacySourceSearchView: View {
             }
             .platformInlineNavigationTitle()
             .toolbar {
+                if presentedAsSheet {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { dismiss() }
+                    }
+                }
                 #if os(iOS)
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
@@ -74,7 +98,7 @@ struct LegacySourceSearchView: View {
     private var header: some View {
         HStack(alignment: .top, spacing: 14) {
             VStack(alignment: .leading, spacing: 7) {
-                Text("发现")
+                Text("书源搜索")
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(AppTheme.ink)
                 Text(enabledSourceCount == 0 ? "没有启用的书源" : "已启用 \(enabledSourceCount) 个书源")
@@ -82,19 +106,21 @@ struct LegacySourceSearchView: View {
                     .foregroundStyle(AppTheme.mutedInk)
             }
             Spacer()
-            NavigationLink {
-                BookSourceManagementView()
-                    .environmentObject(store)
-            } label: {
-                Image(systemName: "line.3.horizontal.decrease.circle")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(AppTheme.ink)
-                    .frame(width: 44, height: 44)
-                    .background(AppTheme.elevatedSurface, in: Circle())
-                    .overlay(Circle().stroke(AppTheme.hairline, lineWidth: 1))
+            if enabledSourceCount > 0 {
+                NavigationLink {
+                    BookSourceManagementView()
+                        .environmentObject(store)
+                } label: {
+                    Image(systemName: "line.3.horizontal.decrease.circle")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(AppTheme.ink)
+                        .frame(width: 44, height: 44)
+                        .background(AppTheme.elevatedSurface, in: Circle())
+                        .overlay(Circle().stroke(AppTheme.hairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("书源管理")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("书源管理")
         }
     }
 

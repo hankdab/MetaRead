@@ -42,6 +42,24 @@
 
 以下介绍 iOS、iPadOS 和 macOS 的主要功能。Android 与 HarmonyOS 的导入格式、存储和离线限制见[普通手机版说明](./MobileReader/README.md)。
 
+### v0.2.2 · 划词翻译与联网搜索
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.2/txt-menu.png" width="31%" alt="选区菜单显示服务商" />
+  <img src="docs/screenshots/v0.2.2/txt-result.png" width="31%" alt="翻译与原文对照" />
+  <img src="docs/screenshots/v0.2.2/epub-result.png" width="31%" alt="夜间阅读中的联网搜索来源" />
+</p>
+
+<p align="center"><em>iPhone 模拟器实拍。示例书籍和两家服务的返回内容均为测试样本。</em></p>
+
+1. 打开「设置 → 书源与检索 → 翻译与联网搜索」，选择 OpenAI 或 DeepSeek，输入该服务的 API Key 并点「保存密钥」。两把密钥分别保存在本机钥匙串，可单独替换或清除。无需配置即可继续本地阅读。
+2. 翻译默认使用简体中文。可以切换目标语言、编辑模型名称并点「应用模型」。默认模型为 `gpt-5.4-mini` 和 `deepseek-flash`。请确认账号权限和用量，ChatGPT 订阅不包含 OpenAI API 费用。
+3. 在 TXT、EPUB 等文字章节中长按并拖选，滚动模式和有文本层的 PDF 可用系统选区。Mac 选中文字后右键。在菜单点带服务商名称的「翻译」或「搜索」。译文可复制，搜索结果可点来源。点关闭返回原位置。iPhone 可向上拉开长结果，Duo 检测到足够大的另一侧分区时优先使用该区域。
+
+选中文字本身不会发出请求。点击功能或重试才会将所选片段（最多 4,000 字符）及必要的模型、语言或检索参数发给菜单所示的服务。请避免发送敏感内容。服务商可能使用搜索合作方处理查询，打开来源时浏览器会访问相应网站。取消可以停止客户端等待，已经提交的请求可能仍产生费用。
+
+[OpenAI 搜索](https://developers.openai.com/api/docs/guides/tools-web-search/)从 Responses API 获取带引用的回答，需要支持 Web Search 的模型。[DeepSeek 搜索](https://api-docs.deepseek.com/guides/search/)直接返回带链接的检索条目和摘要，不额外调用对话模型。无有效来源时会提示重试，应用不会自动换用另一家服务。扫描版 PDF 无可用文本时不提供划词。
+
 ### v0.2.0 亮点
 - **iPhone Duo 折叠屏与沉浸式阅读**：外屏上下分区书架、展开双页对开阅读、右侧竖向悬浮工具栏（4 秒自动隐藏）与横屏滚动双指滑动收起目录。
 - **高帧率双引擎渲染**：CoreText `CTFramesetter` 横向分页 + 单 `UITextView` 原生纵向滚动，搭配多级字体/排版缓存与 UTF-16 字符级进度恢复。

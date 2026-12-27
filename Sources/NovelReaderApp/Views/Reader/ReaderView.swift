@@ -59,6 +59,14 @@ struct ReaderView: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        readerBody.modifier(LookupPresenter(dark: ["#161719", "#1B1D1F"].contains(store.readerTheme.backgroundHex.uppercased())))
+        #else
+        readerBody
+        #endif
+    }
+
+    @ViewBuilder private var readerBody: some View {
         if displayedBook.format == .pdf {
             PDFReaderView(book: displayedBook, initialChapterIndex: requestedChapter) {
                 if let onClose { onClose() } else { dismiss() }
@@ -155,6 +163,7 @@ struct ReaderView: View {
                     }
                 }
                 .id(chapter.id)
+                .accessibilityAddTraits(chapterIndex == chapter.index ? .isSelected : [])
                 .listRowBackground(Color.clear)
             }
             .onAppear {
@@ -185,7 +194,9 @@ struct ReaderView: View {
                 )
                 .environmentObject(store)
             } else {
-                EmptyStateView(systemImage: "text.book.closed", title: "暂无章节", subtitle: "这本书还没有下载目录或正文。")
+                ReaderChapterEmptyState(format: book.format, missingCatalog: true, error: contentLoadError,
+                                        retryAction: { Task { await loadVisibleChapterIfNeeded() } })
+                    .padding(32)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -193,6 +204,7 @@ struct ReaderView: View {
                 readingPercentage: readingPercentage,
                 canMoveBack: chapterIndex > 0,
                 canMoveForward: chapterIndex < book.chapters.count - 1,
+                hasCatalog: !book.chapters.isEmpty,
                 catalogAction: {
                     #if os(macOS)
                     if embedded { showCatalog = true } else { withAnimation {
@@ -337,7 +349,7 @@ private struct ReaderChapterPage: View {
                     if isLoadingContent && !chapter.hasReaderText {
                         ReaderChapterLoadingView(title: "正在读取正文…")
                     } else if !chapter.hasReaderText {
-                        ReaderChapterEmptyState(error: contentLoadError, retryAction: retryAction)
+                        ReaderChapterEmptyState(format: book.format, error: contentLoadError, retryAction: retryAction)
                     } else {
                         if let note = store.readerServerRecoveryNotes[chapter.id] {
                             Label(note, systemImage: "arrow.triangle.2.circlepath").font(.caption)
@@ -356,19 +368,25 @@ private struct ReaderChapterPage: View {
 }
 
 private struct MacChapterText: NSViewRepresentable {
+    @EnvironmentObject private var store: AppStore
     let document: ReaderDocument
     final class Coordinator { var documentID: UUID? }
     func makeCoordinator() -> Coordinator { Coordinator() }
     func makeNSView(context: Context) -> NSTextView {
-        let text = NSTextView()
+        let text = LookupTextView()
         text.isEditable = false
         text.isSelectable = true
         text.drawsBackground = false
+        text.selectedTextAttributes = [
+            .backgroundColor: NSColor(srgbRed: 0.94, green: 0.82, blue: 0.61, alpha: 1),
+            .foregroundColor: NSColor(srgbRed: 0.15, green: 0.12, blue: 0.10, alpha: 1)
+        ]
         text.textContainer?.lineFragmentPadding = 0
         text.textContainer?.widthTracksTextView = true
         return text
     }
     func updateNSView(_ text: NSTextView, context: Context) {
+        (text as? LookupTextView)?.presenter.dark = ["#161719", "#1B1D1F"].contains(store.readerTheme.backgroundHex.uppercased())
         guard context.coordinator.documentID != document.id else { return }
         context.coordinator.documentID = document.id
         text.textStorage?.setAttributedString(document.text)
@@ -398,42 +416,57 @@ private struct ReaderChapterLoadingView: View {
     }
 }
 
+enum ReaderEmptyCopy {
+    static func guidance(format: BookFormat, missingCatalog: Bool) -> String {
+        if format != .web {
+            return "请检查原文件是否完整，再从书架重新导入这本书。"
+        }
+        return missingCatalog
+            ? "请检查书源或阅读服务器的连接，再重新获取目录。"
+            : "请检查书源或阅读服务器的连接，或从目录选择已缓存的章节。"
+    }
+}
+
 private struct ReaderChapterEmptyState: View {
+    let format: BookFormat
+    var missingCatalog = false
     var error: String?
     var retryAction: () -> Void
+    var catalogAction: (() -> Void)?
+    var closeAction: (() -> Void)?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: error != nil ? "exclamationmark.triangle" : "arrow.down.circle")
-                .font(.system(size: 28, weight: .light))
-                .foregroundStyle(.secondary.opacity(0.6))
-                .padding(.bottom, 4)
-
-            if let error {
-                Text("正文读取失败")
-                    .font(.headline.weight(.medium))
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Button(action: retryAction) {
-                    Label("重新读取", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.medium))
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .padding(.top, 6)
-            } else {
-                Text("章节尚未缓存")
-                    .font(.headline.weight(.medium))
-                Text("这一章还没有下载到本机。连接阅读服务器后可在线读取或缓存。")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 10) {
+            Label(missingCatalog ? "暂无章节" : (error == nil ? "本章暂无正文" : "正文读取失败"),
+                  systemImage: error == nil ? "book.closed" : "exclamationmark.triangle")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            Text(error ?? ReaderEmptyCopy.guidance(format: format, missingCatalog: missingCatalog))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if error != nil {
+                actionButton("重新读取", icon: "arrow.clockwise", action: retryAction)
+            } else if let catalogAction {
+                actionButton("选择其他章节", icon: "list.bullet", action: catalogAction)
+            } else if let closeAction {
+                actionButton("返回", icon: "chevron.backward", action: closeAction)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, 32)
+        .padding(.vertical, 12)
+    }
+
+    private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .frame(minHeight: 44)
+                .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 13))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 
@@ -466,6 +499,7 @@ private struct ReaderBottomBar: View {
     var readingPercentage: Double
     var canMoveBack: Bool
     var canMoveForward: Bool
+    var hasCatalog: Bool
     var catalogAction: () -> Void
     var previousAction: () -> Void
     var nextAction: () -> Void
@@ -487,6 +521,7 @@ private struct ReaderBottomBar: View {
                     Image(systemName: "chevron.left")
                         .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("上一章")
                 .disabled(!canMoveBack)
 
                 Slider(
@@ -505,12 +540,15 @@ private struct ReaderBottomBar: View {
                         }
                     }
                 )
+                    .accessibilityLabel("章节进度")
+                    .disabled(!canMoveBack && !canMoveForward)
                     .tint(Color(hex: store.readerTheme.foregroundHex).opacity(0.72))
 
                 Button(action: nextAction) {
                     Image(systemName: "chevron.right")
                         .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("下一章")
                 .disabled(!canMoveForward)
 
                 Text(displayedPercentage.formatted(.percent.precision(.fractionLength(0))))
@@ -521,6 +559,7 @@ private struct ReaderBottomBar: View {
 
             HStack(spacing: 8) {
                 readerToolButton(title: "目录", icon: "list.bullet", action: catalogAction)
+                    .disabled(!hasCatalog)
                 readerToolButton(title: "排版", icon: "textformat.size", action: styleAction)
                 readerToolButton(title: "下载", icon: "arrow.down.to.line", action: downloadAction)
                     .disabled(!canDownload)
@@ -584,6 +623,40 @@ private struct ReaderChapterFooter: View {
 private extension ReaderView {
     var chapterHasContent: Bool { chapter?.hasReaderText == true }
 
+    func chapterNotice(_ chapter: Chapter?, in layout: ReaderViewportLayout) -> some View {
+        let currentBook = displayedBook
+        let canChooseChapter = chapter != nil && currentBook.chapters.count > 1
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(chapter?.title ?? currentBook.title)
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .lineLimit(3)
+                    .accessibilityAddTraits(.isHeader)
+                if let chapter, loadingChapterIDs.contains(chapter.id) {
+                    ReaderChapterLoadingView(title: "正在读取正文…")
+                } else {
+                    ReaderChapterEmptyState(format: currentBook.format, missingCatalog: chapter == nil,
+                                            error: contentLoadError,
+                                            retryAction: { Task { await loadVisibleChapterIfNeeded() } },
+                                            catalogAction: canChooseChapter ? { showCatalog = true } : nil,
+                                            closeAction: { if let onClose { onClose() } else { dismiss() } })
+                }
+            }
+            .frame(maxWidth: 400, alignment: .leading)
+            .padding(.horizontal, layout.horizontalMargin)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity, minHeight: layout.left.height)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(width: layout.left.width, height: layout.left.height)
+        .background {
+            if layout.wide && store.readerTheme.readingMode == .scroll {
+                TwoFingerSidebarSurface { setSidebar($0) }
+            }
+        }
+        .position(x: layout.left.midX, y: layout.left.midY)
+    }
+
     var immersiveReader: some View {
         let currentBook = displayedBook
         let theme = store.readerTheme
@@ -613,21 +686,7 @@ private extension ReaderView {
                             .transition(.move(edge: .leading).combined(with: .opacity))
                         }
                         if !chapter.hasReaderText {
-                            VStack(alignment: .leading, spacing: 12) {
-                                Text(chapter.title).font(.title2)
-                                if loadingChapterIDs.contains(chapter.id) {
-                                    ReaderChapterLoadingView(title: "正在读取正文…")
-                                } else {
-                                    ReaderChapterEmptyState(error: contentLoadError, retryAction: { Task { await loadVisibleChapterIfNeeded() } })
-                                }
-                            }.padding(layout.horizontalMargin)
-                                .frame(width: layout.left.width, height: layout.left.height)
-                                .background {
-                                    if layout.wide && theme.readingMode == .scroll {
-                                        TwoFingerSidebarSurface { setSidebar($0) }
-                                    }
-                                }
-                                .position(x: layout.left.midX, y: layout.left.midY)
+                            chapterNotice(chapter, in: layout)
                         } else {
                             let session = location
                             let native = ReaderNativeContext(chapter: chapter, chapterCount: currentBook.chapters.count,
@@ -654,7 +713,7 @@ private extension ReaderView {
                                 .id(chapter.id)
                         }
                     } else {
-                        EmptyStateView(systemImage: "text.book.closed", title: "暂无章节", subtitle: "这本书还没有下载目录或正文。")
+                        chapterNotice(nil, in: layout)
                     }
                 }
                 .frame(width: readingSize.width, height: readingSize.height)
@@ -671,7 +730,9 @@ private extension ReaderView {
                                        } : nil, sidebarIsOpen: showsSidebar,
                                        showsCacheMenu: $showCacheMenu,
                                        cache: canCacheFollowingChapters ? { store.cacheFollowingChapters(for: currentBook, limit: 50) } : nil,
-                                       download: currentBook.novelIdentity != nil ? { showDownload = true } : nil)
+                                       download: currentBook.novelIdentity != nil ? { showDownload = true } : nil,
+                                       hasCatalog: !currentBook.chapters.isEmpty,
+                                       chapterFraction: { location.fraction })
                 }
             }
             .ignoresSafeArea(.container, edges: overlay.usesSystemRail ? .trailing : [])
@@ -702,7 +763,7 @@ private extension ReaderView {
     func toggleHUD() {
         location.capture?()
         resetHUDTimer()
-        withAnimation(.easeOut(duration: 0.16)) {
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
             showsHUD.toggle()
             if !showsHUD { showsScrubber = false }
         }

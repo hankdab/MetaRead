@@ -42,6 +42,20 @@ This project's server API protocol is inspired by **[hectorqin/reader](https://g
 
 <p align="center"><em>The book icon starts black on the iPhone Duo outer display. The next two phone views show 50% and 100% progress.</em></p>
 
+## v0.2.2 · Translate and search selected text
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.2/txt-menu.png" width="31%" alt="Selection menu with provider names" />
+  <img src="docs/screenshots/v0.2.2/txt-result.png" width="31%" alt="Translation and selected text" />
+  <img src="docs/screenshots/v0.2.2/epub-result.png" width="31%" alt="Search sources in dark mode" />
+</p>
+
+<p align="center"><em>iPhone simulator screenshots using sample books and simulated API responses.</em></p>
+
+On iPhone, iPad, or Mac, choose OpenAI or DeepSeek in Settings → Translation and Web Search. Save your own API key and choose the target language. The default is Simplified Chinese. Each provider has a separate local Keychain entry and an editable model name. API calls may incur charges. A ChatGPT subscription does not include OpenAI API usage.
+
+Select text in a chapter or a searchable PDF, then choose Translate or Search from the menu. A selection alone sends nothing. Tapping an action or retry sends up to 4,000 selected characters and the required request parameters to the named provider. OpenAI returns a response with linked citations. DeepSeek returns linked search results and snippets directly from its search API. The app never switches providers automatically.
+
 ## Apple platform features
 
 - **Immersive Reading** — Adjustable font size, line height, paragraph spacing, bold weight, and multiple themes

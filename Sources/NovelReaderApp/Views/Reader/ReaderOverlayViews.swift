@@ -32,18 +32,46 @@ private struct ReaderHUDDeadline: Equatable {
     let enabled: Bool
 }
 
+enum ReaderProgressDisplay {
+    /// Text jumps land at a chapter's start. PDF jumps land on the page itself.
+    static func fraction(index: Int, count: Int, chapterFraction: Double?) -> Double {
+        guard count > 0 else { return 0 }
+        let position = min(max(0, index), count - 1)
+        if let chapterFraction {
+            let inside = chapterFraction.isFinite ? min(1, max(0, chapterFraction)) : 0
+            return (Double(position) + inside) / Double(count)
+        }
+        return count == 1 ? 1 : Double(position) / Double(count - 1)
+    }
+}
+
 extension View {
     func readerHUDAutoHide(interaction: UUID, enabled: Bool, hide: @escaping @MainActor () -> Void) -> some View {
-        task(id: ReaderHUDDeadline(interaction: interaction, enabled: enabled)) {
-            guard enabled else { return }
+        modifier(ReaderHUDTimer(interaction: interaction, enabled: enabled, hide: hide))
+    }
+}
+
+private struct ReaderHUDTimer: ViewModifier {
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let interaction: UUID
+    let enabled: Bool
+    let hide: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        let deadline = ReaderHUDDeadline(interaction: interaction, enabled: enabled && !voiceOver)
+        content.task(id: deadline) {
+            guard deadline.enabled else { return }
             do { try await Task.sleep(for: .seconds(4)) } catch { return }
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.25)) { hide() }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.25)) { hide() }
         }
     }
 }
 
 struct ReaderOverlayViews: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
     let layout: ReaderOverlayLayout
     let title: String
     let index, count: Int
@@ -59,10 +87,18 @@ struct ReaderOverlayViews: View {
     var showsCacheMenu: Binding<Bool> = .constant(false)
     var cache: (() -> Void)?
     var download: (() -> Void)?
+    var hasCatalog = true
+    var chapterFraction: (() -> Double)?
     @State private var preview: Int?
 
     private var unit: String { isPDF ? "页" : "章" }
     private var target: Int { min(max(0, preview ?? index), max(0, count - 1)) }
+    private var position: String { count > 0 ? "第 \(target + 1) / \(count) \(unit)" : "暂无\(unit)" }
+    private var percentage: String {
+        let inside = isPDF ? nil : (target == index ? (chapterFraction?() ?? 0) : 0)
+        return ReaderProgressDisplay.fraction(index: target, count: count, chapterFraction: inside)
+            .formatted(.percent.precision(.fractionLength(0)))
+    }
 
     var body: some View {
         HStack(alignment: showsScrubber ? .bottom : .center, spacing: 8) {
@@ -70,7 +106,7 @@ struct ReaderOverlayViews: View {
                 progressCard
                     .frame(width: layout.cardWidth, height: layout.cardHeight)
                     .readerGlass(radius: 18)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
             }
             ViewThatFits(in: .vertical) {
                 tools.fixedSize(horizontal: false, vertical: true)
@@ -92,15 +128,19 @@ struct ReaderOverlayViews: View {
             tool("返回", "chevron.backward", iconOnly: true, action: close)
             Divider().padding(.horizontal, 10)
             tool("目录", "list.bullet", action: catalog)
+                .disabled(!hasCatalog)
             if let toggleSidebar {
                 tool("速览", "sidebar.left", action: toggleSidebar)
                     .accessibilityValue(sidebarIsOpen ? "已展开" : "已收起")
             }
-            tool("进度", "slider.horizontal.3") {
-                withAnimation(.easeOut(duration: 0.2)) { showsScrubber.toggle() }
+            tool("进度", "slider.horizontal.3", selected: showsScrubber) {
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { showsScrubber.toggle() }
             }
             .disabled(count == 0)
-            tool(mode == .paged ? "翻页" : "滚动", mode.symbol, action: toggleMode)
+            .accessibilityValue(showsScrubber ? "已展开" : "已收起")
+            tool(mode == .paged ? "滚动" : "翻页", mode == .paged ? "scroll" : "book.pages", action: toggleMode)
+                .accessibilityLabel(mode == .paged ? "切换到上下滚动" : "切换到翻页阅读")
+                .accessibilityValue(mode.title)
             tool("排版", "textformat.size", action: style)
             if cache != nil || download != nil {
                 tool("缓存", "arrow.down.to.line") { showsCacheMenu.wrappedValue = true }
@@ -115,17 +155,20 @@ struct ReaderOverlayViews: View {
     }
 
     private var progressCard: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
-            Text(count > 0 ? "第 \(target + 1) / \(count) \(unit)" : "暂无\(unit)")
-                .font(.caption.monospacedDigit())
-            HStack {
-                Text(itemTitle(target)).lineLimit(1)
-                Spacer(minLength: 4)
-                let fraction = count > 1 ? Double(target) / Double(count - 1) : Double(count)
-                Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+        VStack(alignment: .leading, spacing: 5) {
+            if !typeSize.isAccessibilitySize {
+                Text(count > 0 ? itemTitle(target) : title)
+                    .font(.subheadline.weight(.semibold)).lineLimit(1)
             }
-            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(position).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(percentage).fontWeight(.semibold)
+            }
+            .font(.caption.monospacedDigit())
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            .padding(.horizontal, 2)
             HStack(spacing: 0) {
                 tool("上一" + unit, "chevron.left", iconOnly: true) { jump(index - 1) }
                     .disabled(index == 0)
@@ -143,6 +186,7 @@ struct ReaderOverlayViews: View {
                 .frame(minHeight: 44)
                 .disabled(count < 2)
                 .accessibilityLabel(isPDF ? "页码" : "章节进度")
+                .accessibilityValue("\(title)，\(position)，\(itemTitle(target))，\(percentage)")
                 .accessibilityAdjustableAction { direction in
                     let next = index + (direction == .increment ? 1 : -1)
                     if (0..<count).contains(next) { interact(); jump(next) }
@@ -151,21 +195,24 @@ struct ReaderOverlayViews: View {
                     .disabled(index + 1 >= count)
             }
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 14)
         .onDisappear { preview = nil; isScrubbing = false }
     }
 
-    private func tool(_ title: String, _ icon: String, iconOnly: Bool = false,
+    private func tool(_ title: String, _ icon: String, iconOnly: Bool = false, selected: Bool = false,
                       action: @escaping () -> Void) -> some View {
         Button {
             interact()
             action()
         } label: {
             VStack(spacing: 2) {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium))
-                if !iconOnly { Text(title).font(.system(size: 10, weight: .medium)) }
+                Image(systemName: icon).font(.callout.weight(.medium))
+                if !iconOnly { Text(title).font(.caption2.weight(.medium)).lineLimit(1) }
             }
-            .frame(width: 44, height: 44)
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
+            .frame(width: 44)
+            .frame(minHeight: 44)
+            .background(.primary.opacity(selected ? 0.10 : 0), in: RoundedRectangle(cornerRadius: 14))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

@@ -21,19 +21,17 @@ struct NASView: View {
             AppScreen {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        PageHeader(
-                            title: "阅读服务",
-                            subtitle: "打开家里的 Reader 服务，也可以管理 NAS 文件库。",
-                            trailingSystemImage: "plus"
-                        ) {
-                            showingAddConnection = true
-                        }
+                        PageHeader(title: "阅读服务", subtitle: "连接 Reader 书架，或从 WebDAV 导入电子书。")
                         .padding(.top, 18)
 
                         serviceCard
-                        outsideHomeCard
+                        if store.readerServerConnection != nil {
+                            outsideHomeCard
+                        } else if store.books.contains(where: { $0.status == .reading && $0.format == .web }) {
+                            offlineButton
+                        }
 
-                        if !store.nasConnections.isEmpty {
+                        if store.nasConnections.count > 1 {
                             connectionList
                         }
 
@@ -53,14 +51,17 @@ struct NASView: View {
                     } label: {
                         Label("发现", systemImage: "dot.radiowaves.left.and.right")
                     }
-                    Button {
-                        showingAddConnection = true
-                    } label: {
-                        Label("新增", systemImage: "plus")
+                    if activeConnection != nil {
+                        Button {
+                            showingAddConnection = true
+                        } label: {
+                            Label("添加连接", systemImage: "plus")
+                        }
                     }
                 }
             }
             .task {
+                guard store.readerServerConnection != nil else { return }
                 await store.syncLocalReadingStateWithReaderServerIfNeeded()
             }
             .navigationDestination(item: $selectedConnection) { connection in
@@ -85,13 +86,10 @@ struct NASView: View {
                     HStack(alignment: .top, spacing: 12) {
                         PremiumIcon(systemName: icon(for: connection), tint: AppTheme.accent)
                         VStack(alignment: .leading, spacing: 6) {
-                            HStack(spacing: 8) {
-                                Text(connection.name)
-                                    .font(.headline.weight(.semibold))
-                                    .foregroundStyle(AppTheme.ink)
-                                SmallStatusChip(title: connection.kind.title, tint: AppTheme.accent)
-                                SmallStatusChip(title: statusTitle(for: connection), tint: statusTint(for: connection))
-                            }
+                            Text(connection.name)
+                                .font(.headline.weight(.semibold))
+                                .foregroundStyle(AppTheme.ink)
+                            SmallStatusChip(title: connection.kind.title, tint: AppTheme.accent)
                             Text(connection.baseURL.absoluteString)
                                 .font(.callout)
                                 .foregroundStyle(AppTheme.mutedInk)
@@ -113,8 +111,9 @@ struct NASView: View {
                             Image(systemName: "ellipsis")
                                 .font(.system(size: 16, weight: .semibold))
                                 .foregroundStyle(AppTheme.mutedInk)
-                                .frame(width: 34, height: 34)
+                                .frame(width: 44, height: 44)
                         }
+                        .accessibilityLabel("管理连接")
                     }
 
                     HStack(spacing: 10) {
@@ -127,24 +126,16 @@ struct NASView: View {
                         .buttonStyle(.borderedProminent)
                         .tint(AppTheme.accent)
 
-                        Button {
-                            if connection.kind == .readerServer {
-                                Task { await store.syncReaderServerShelfToLocal() }
-                            } else if connection.kind == .goNovel {
+                        if connection.kind == .goNovel {
+                            Button {
                                 store.selectNovelConnection(connection.id)
                                 Task { await store.refreshNovelSites() }
                                 selectedConnection = connection
-                            } else {
-                                Task { await store.browseNAS(connection) }
-                                selectedConnection = connection
+                            } label: {
+                                Label("刷新", systemImage: "arrow.clockwise")
                             }
-                        } label: {
-                            Label(connection.kind == .readerServer ? "同步书架" : "刷新", systemImage: "arrow.clockwise")
-                                .labelStyle(.iconOnly)
-                                .frame(width: 42, height: 34)
+                            .buttonStyle(.bordered)
                         }
-                        .buttonStyle(.bordered)
-                        .disabled(connection.kind == .readerServer && store.isReaderServerSyncing)
                     }
                 }
             } else {
@@ -164,7 +155,7 @@ struct NASView: View {
                     Button {
                         showingAddConnection = true
                     } label: {
-                        Label("添加 NAS 连接", systemImage: "plus")
+                        Label("添加连接", systemImage: "plus")
                             .frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.borderedProminent)
@@ -190,7 +181,7 @@ struct NASView: View {
                                 SmallStatusChip(title: "\(store.pendingReaderSyncBookIDs.count) 本待同步", tint: .orange)
                             }
                         }
-                        Text("192.168.x.x 是家里内网地址，离开家里 Wi-Fi 后无法直连。已下载到本机书架的书可以继续读；回到家后会把可同步的阅读进度推回 Reader 服务。外出直连可改用 Tailscale、WireGuard、ZeroTier 或 HTTPS 域名。")
+                        Text("离线时可继续阅读已下载的书。连接 Reader 服务后，元阅会同步阅读进度。")
                             .font(.callout)
                             .foregroundStyle(AppTheme.mutedInk)
                             .fixedSize(horizontal: false, vertical: true)
@@ -227,23 +218,27 @@ struct NASView: View {
                 }
                 .disabled(store.isReaderServerSyncing)
 
-                Button {
-                    store.cacheAllReadingBooksForOffline()
-                } label: {
-                    Label("外出包：缓存全部在读书籍", systemImage: "bag.fill")
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
+                offlineButton
             }
         }
     }
 
+    private var offlineButton: some View {
+        Button {
+            store.cacheAllReadingBooksForOffline()
+        } label: {
+            Label("缓存全部在读书籍", systemImage: "bag.fill")
+                .frame(maxWidth: .infinity)
+        }
+        .buttonStyle(.bordered)
+    }
+
     private var connectionList: some View {
         VStack(alignment: .leading, spacing: 9) {
-            PremiumSectionLabel(title: "最近连接")
+            PremiumSectionLabel(title: "其他连接")
             PremiumCard {
                 VStack(spacing: 0) {
-                    ForEach(Array(store.nasConnections.enumerated()), id: \.element.id) { index, connection in
+                    ForEach(Array(store.nasConnections.enumerated().dropFirst()), id: \.element.id) { index, connection in
                         NASConnectionRow(
                             connection: connection,
                             openAction: { selectedConnection = connection },
@@ -317,18 +312,13 @@ struct NASView: View {
         connection.kind == .readerServer ? "books.vertical.fill" : "externaldrive.connected.to.line.below.fill"
     }
 
-    private func statusTitle(for connection: NASConnection) -> String {
-        if connection.kind == .readerServer { return "Web" }
-        return connection.username.isEmpty ? "匿名" : "已登录"
-    }
-
-    private func statusTint(for connection: NASConnection) -> Color {
-        if connection.kind == .readerServer { return AppTheme.success }
-        return connection.username.isEmpty ? AppTheme.mutedInk : AppTheme.success
-    }
-
     private func primaryActionTitle(for connection: NASConnection) -> String {
-        connection.kind == .readerServer ? "打开阅读服务器" : "打开文件管理"
+        switch connection.kind {
+        case .readerServer: "打开阅读服务器"
+        case .webDAV: "浏览文件"
+        case .goNovel: "管理书源服务"
+        case .smb, .sftp: "查看连接"
+        }
     }
 }
 
@@ -707,25 +697,52 @@ struct NASBrowserDetail: View {
                     browserHeader
                         .padding(.top, 18)
 
-                    browserActions
-
                     if connection.kind == .webDAV {
-                        NASFileList(
-                            items: store.nasItems,
-                            openAction: open,
-                            importAction: { item in
-                                Task { await store.importNASItem(item, from: connection) }
-                            },
-                            deleteAction: { item in
-                                Task { await store.deleteNASItem(item, from: connection, refreshPath: activeURL) }
+                        switch store.nasBrowseState {
+                        case .idle, .loading:
+                            ProgressView("正在读取目录…")
+                                .frame(maxWidth: .infinity, minHeight: 140)
+                        case .failed(let message):
+                            PremiumCard {
+                                VStack(alignment: .leading, spacing: 12) {
+                                    Label("无法读取目录", systemImage: "exclamationmark.triangle")
+                                        .font(.headline)
+                                    Text(message)
+                                        .font(.callout)
+                                        .foregroundStyle(AppTheme.mutedInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    HStack {
+                                        Button("重试", action: refresh)
+                                            .buttonStyle(.borderedProminent)
+                                            .tint(AppTheme.accent)
+                                        Button("编辑连接", action: editAction)
+                                            .buttonStyle(.bordered)
+                                    }
+                                    if !history.isEmpty {
+                                        Button("返回上级目录", action: goBack)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                        )
+                        case .loaded:
+                            browserActions
+                            NASFileList(
+                                items: store.nasItems,
+                                openAction: open,
+                                importAction: { item in
+                                    Task { await store.importNASItem(item, from: connection) }
+                                },
+                                deleteAction: { item in
+                                    Task { await store.deleteNASItem(item, from: connection, refreshPath: activeURL) }
+                                }
+                            )
+                        }
                     } else {
                         PremiumCard {
                             EmptyStateView(
                                 systemImage: "externaldrive.trianglebadge.exclamationmark",
                                 title: "\(connection.kind.title) 文件管理待接入",
-                                subtitle: "连接配置已经保存。当前侧载版的浏览、导入、新建和删除先支持 WebDAV。"
+                                subtitle: "此连接已保存。浏览和导入文件请使用 WebDAV。"
                             )
                             .frame(minHeight: 320)
                         }
@@ -763,7 +780,11 @@ struct NASBrowserDetail: View {
             }
             .disabled(newFolderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .task(id: connection.id) {
+        .onDisappear {
+            store.nasBrowseState = .idle
+            store.nasItems = []
+        }
+        .task(id: connection) {
             currentURL = connection.baseURL
             history.removeAll()
             if connection.kind == .webDAV {
@@ -787,10 +808,11 @@ struct NASBrowserDetail: View {
                         .font(.caption)
                         .foregroundStyle(AppTheme.mutedInk)
                         .lineLimit(2)
-                    Text(store.activityMessage.isEmpty ? "准备就绪" : store.activityMessage)
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.ink.opacity(0.62))
-                        .lineLimit(2)
+                    if connection.kind == .webDAV, store.nasBrowseState == .loaded, !store.activityMessage.isEmpty {
+                        Text(store.activityMessage)
+                            .font(.caption)
+                            .foregroundStyle(AppTheme.mutedInk)
+                    }
                 }
                 Spacer()
             }
@@ -960,6 +982,47 @@ struct NASItemRow: View {
     }
 }
 
+enum NASAddress {
+    static func resolve(
+        kind: NASKind, full: String? = nil, host: String = "", port: String = "",
+        path: String = "", secure: Bool = false
+    ) -> URL? {
+        let schemes: [String] = switch kind {
+        case .webDAV, .readerServer, .goNovel: ["http", "https"]
+        case .smb: ["smb"]
+        case .sftp: ["sftp"]
+        }
+        var components = URLComponents()
+        if let full {
+            let address = full.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let parsed = URLComponents(string: address),
+                  schemes.contains(parsed.scheme?.lowercased() ?? ""),
+                  parsed.user == nil, parsed.password == nil else { return nil }
+            components = parsed
+        } else {
+            var hostname = host.trimmingCharacters(in: .whitespacesAndNewlines)
+            if hostname.contains(":"), !hostname.hasPrefix("[") {
+                guard hostname.filter({ $0 == ":" }).count > 1 else { return nil }
+                hostname = "[\(hostname)]"
+            }
+            components.scheme = secure ? schemes.last : schemes.first
+            components.host = hostname
+            let portText = port.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !portText.isEmpty {
+                guard portText.allSatisfy(\.isNumber), let value = Int(portText),
+                      (1...65535).contains(value) else { return nil }
+                components.port = value
+            }
+            let directory = path.trimmingCharacters(in: .whitespacesAndNewlines)
+            components.path = directory.hasPrefix("/") ? directory : "/" + directory
+        }
+        guard let host = components.host, !host.isEmpty,
+              host.rangeOfCharacter(from: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "/\\@?#"))) == nil,
+              components.port.map({ (1...65535).contains($0) }) ?? true else { return nil }
+        return components.url
+    }
+}
+
 struct NASConnectionEditorView: View {
     @EnvironmentObject private var store: AppStore
     @Environment(\.dismiss) private var dismiss
@@ -987,42 +1050,15 @@ struct NASConnectionEditorView: View {
         _username = State(initialValue: connection?.username ?? "")
         _password = State(initialValue: connection?.password ?? "")
         _usesHTTPS = State(initialValue: parsed.usesHTTPS)
-        _usesFullURL = State(initialValue: false)
+        _usesFullURL = State(initialValue: connection?.baseURL.query != nil || connection?.baseURL.fragment != nil)
         _fullURL = State(initialValue: connection?.baseURL.absoluteString ?? "")
     }
 
     private var resolvedURL: URL? {
-        if usesFullURL {
-            return URL(string: fullURL.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleanHost.isEmpty else { return nil }
-        let scheme: String
-        switch kind {
-        case .readerServer, .goNovel:
-            scheme = usesHTTPS ? "https" : "http"
-        case .webDAV:
-            scheme = usesHTTPS ? "https" : "http"
-        case .smb:
-            scheme = "smb"
-        case .sftp:
-            scheme = "sftp"
-        }
-
-        var components = URLComponents()
-        components.scheme = scheme
-        components.host = cleanHost
-        if let portNumber = Int(port.trimmingCharacters(in: .whitespacesAndNewlines)) {
-            components.port = portNumber
-        }
-        components.path = normalizedPath
-        return components.url
-    }
-
-    private var normalizedPath: String {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { return "/" }
-        return trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
+        NASAddress.resolve(
+            kind: kind, full: usesFullURL ? fullURL : nil,
+            host: host, port: port, path: path, secure: usesHTTPS
+        )
     }
 
     var body: some View {
@@ -1097,7 +1133,7 @@ struct NASConnectionEditorView: View {
                     }
                 }
             }
-            .navigationTitle(editingConnection == nil ? "新增 NAS" : "编辑 NAS")
+            .navigationTitle(editingConnection == nil ? "添加连接" : "编辑连接")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("取消") { dismiss() }
@@ -1138,7 +1174,12 @@ struct NASConnectionEditorView: View {
     }
 
     private var previewURLText: String {
-        resolvedURL?.absoluteString ?? "请填写有效地址"
+        if let resolvedURL { return resolvedURL.absoluteString }
+        if usesFullURL {
+            let scheme = kind == .smb || kind == .sftp ? "\(kind.rawValue)://" : "http:// 或 https://"
+            return "请填写以 \(scheme) 开头的完整地址，账号和密码请单独填写。"
+        }
+        return "请填写 IP 或域名，端口可留空或填写 1 至 65535 的整数。"
     }
 
     private func save() {
@@ -1169,6 +1210,8 @@ struct NASConnectionEditorView: View {
     }
 
     private func applyDefaults(for kind: NASKind) {
+        if port == "4397" { port = "" }
+        if path == "/novel" { path = "/" }
         switch kind {
         case .goNovel:
             port = "4397"
@@ -1203,13 +1246,13 @@ struct NASConnectionEditorView: View {
 
     private static func parse(_ connection: NASConnection?) -> (host: String, port: String, path: String, usesHTTPS: Bool) {
         guard let url = connection?.baseURL else {
-            return ("192.168.1.100", "4396", "/", false)
+            return ("", "4396", "/", false)
         }
         let port = url.port.map(String.init) ?? ""
         return (
             url.host ?? "",
             port,
-            url.path.isEmpty ? "/" : url.path,
+            URLComponents(url: url, resolvingAgainstBaseURL: false)?.path ?? "/",
             url.scheme == "https"
         )
     }
