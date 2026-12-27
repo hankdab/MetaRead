@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_COMPILATION_MODE: singlefile
-    CURRENT_PROJECT_VERSION: "2026.12.27"
+    CURRENT_PROJECT_VERSION: "2026.12.28"
     MARKETING_VERSION: "0.2.2"
 targets:
   NovelReader-iOS:
