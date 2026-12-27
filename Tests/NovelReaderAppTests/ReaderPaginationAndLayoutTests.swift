@@ -3,6 +3,51 @@ import XCTest
 @testable import NovelReaderApp
 
 final class ReaderPaginationAndLayoutTests: XCTestCase {
+    func testDuoSystemRailRefitIsNotUserZoom() {
+        XCTAssertTrue(PDFPageTurn.isFitted(scale: 1.09135, estimated: 1.03589, applied: 1.09135))
+        XCTAssertFalse(PDFPageTurn.isFitted(scale: 1.18, estimated: 1.03589, applied: 1.09135))
+        XCTAssertTrue(PDFPageTurn.isFitted(scale: 1.03589, estimated: 1.03589, applied: 1.09135))
+        XCTAssertFalse(PDFPageTurn.isFitted(scale: 0, estimated: 0, applied: 0))
+    }
+
+    func testPDFPageTurnRequiresHorizontalIntent() {
+        func swipe(_ x: CGFloat, _ y: CGFloat, _ vx: CGFloat = 0, _ vy: CGFloat = 0) -> Int? {
+            PDFPageTurn.direction(translation: CGSize(width: x, height: y),
+                                  velocity: CGSize(width: vx, height: vy))
+        }
+        XCTAssertEqual(swipe(-80, 10), 1)
+        XCTAssertEqual(swipe(70, -20), -1)
+        XCTAssertEqual(swipe(-25, 4, -440), 1)
+        XCTAssertEqual(swipe(24, 5, 420), -1)
+        XCTAssertNil(swipe(-18, 0, -640))
+        XCTAssertNil(swipe(30, 0, -500))
+        XCTAssertNil(swipe(30, 0, 500, 750))
+        XCTAssertNil(swipe(10, 0))
+        XCTAssertNil(swipe(100, 101))
+        XCTAssertNil(swipe(-30, 140, -600))
+    }
+
+    func testPDFSpreadTurnsRespectCoverAndEitherLeafOfLastSpread() {
+        for count in 1...12 {
+            for page in 0..<count {
+                let spread = (page + 1) / 2
+                let next = PDFPageTurn.destination(from: page, step: 1, count: count, spread: true)
+                let previous = PDFPageTurn.destination(from: page, step: -1, count: count, spread: true)
+                XCTAssertEqual(next.map { ($0 + 1) / 2 }, spread < count / 2 ? spread + 1 : nil)
+                XCTAssertEqual(previous.map { ($0 + 1) / 2 }, spread > 0 ? spread - 1 : nil)
+                if spread + 1 == count / 2 { XCTAssertEqual(next, count - 1) }
+            }
+        }
+    }
+
+    func testPDFBilingualTurnsOnePageAndStopsAtEitherEdge() {
+        XCTAssertEqual(PDFPageTurn.destination(from: 2, step: 1, count: 5, spread: false), 3)
+        XCTAssertEqual(PDFPageTurn.destination(from: 2, step: -1, count: 5, spread: false), 1)
+        XCTAssertNil(PDFPageTurn.destination(from: 0, step: -1, count: 5, spread: false))
+        XCTAssertNil(PDFPageTurn.destination(from: 4, step: 1, count: 5, spread: false))
+        XCTAssertNil(PDFPageTurn.destination(from: -1, step: 1, count: 0, spread: true))
+    }
+
     func testProgressPanelShowsTheFractionReadWithinTheChapter() {
         XCTAssertEqual(ReaderProgressDisplay.fraction(index: 0, count: 1, chapterFraction: 0), 0)
         XCTAssertEqual(ReaderProgressDisplay.fraction(index: 0, count: 1, chapterFraction: 0.42), 0.42)

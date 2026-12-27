@@ -74,6 +74,7 @@ struct PDFReaderView: View {
                               verticalPadding: (top: max(6, geo.safeAreaInsets.top * 0.45),
                                                 bottom: max(6, (showsScrubber ? 6 : geo.safeAreaInsets.bottom * 0.45))),
                               request: jump, changed: { index in if !bilingual { record(index) } },
+                              turnSpread: { turn($0, spread: true) },
                               explain: { selection, point in
                                   let origin = geo.frame(in: .global).origin
                                   presentFormula(selection, CGPoint(x: point.x + region.minX + origin.x,
@@ -85,8 +86,7 @@ struct PDFReaderView: View {
                                 setHUDVisible(!showsHUD)
                             } else if theme.readingMode == .paged {
                                 let direction = tap.location.x < region.width / 2 ? -1 : 1
-                                let step = spread && page != 0 ? 2 : 1
-                                go(to: page + step * direction)
+                                turn(direction, spread: spread)
                             }
                         })
                         .position(x: region.midX, y: region.midY)
@@ -228,6 +228,13 @@ struct PDFReaderView: View {
         store.saveMetadata()
     }
 
+    private func turn(_ step: Int, spread: Bool) {
+        guard !bilingual, formula == nil, !isScrubbing, store.readerTheme.readingMode == .paged,
+              let document, let target = PDFPageTurn.destination(from: page, step: step,
+                  count: document.pageCount, spread: spread) else { return }
+        go(to: target)
+    }
+
     private func go(to target: Int) {
         guard let document, document.pageCount > 0 else { return }
         resetHUDTimer()
@@ -264,20 +271,61 @@ private final class FittedPDFView: PDFView {
     private var lastFittedSize: CGSize = .zero
     private var lastAutoScale: CGFloat = 0
     var explain: ((PDFFormulaSelection, CGPoint) -> Void)?
+    var turnSpread: ((Int) -> Void)?
 
-    func addFormulaGesture() {
+    private var canTurnSpread: Bool {
+        guard displayMode == .twoUp, currentSelection?.string?.isEmpty != false else { return false }
+        return PDFPageTurn.isFitted(scale: scaleFactor, estimated: scaleFactorForSizeToFit,
+                                    applied: lastAutoScale)
+    }
+
+    func addReaderGestures() {
         #if os(iOS)
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(formulaPress(_:)))
         hold.cancelsTouchesInView = false
-        hold.delegate = holdDelegate
+        hold.delegate = gestureDelegate
+        let swipe = UIPanGestureRecognizer(target: self, action: #selector(panSpread(_:)))
+        swipe.maximumNumberOfTouches = 1
+        swipe.cancelsTouchesInView = false
+        swipe.delegate = gestureDelegate
+        swipe.require(toFail: hold)
+        addGestureRecognizer(swipe)
         #else
         let hold = NSPressGestureRecognizer(target: self, action: #selector(formulaPress(_:)))
+        let trackpad = PDFTrackpadArea.Surface(frame: bounds)
+        trackpad.autoresizingMask = [.width, .height]
+        trackpad.turn = { [weak self] step in
+            guard let self, canTurnSpread else { return }
+            turnSpread?(step)
+        }
+        addSubview(trackpad)
         #endif
         hold.minimumPressDuration = 0.47
         addGestureRecognizer(hold)
     }
 
     #if os(iOS)
+    private var trackingSpread = false
+
+    @objc private func panSpread(_ sender: UIPanGestureRecognizer) {
+        switch sender.state {
+        case .began:
+            trackingSpread = canTurnSpread && sender.numberOfTouches == 1
+        case .changed:
+            if sender.numberOfTouches != 1 || !canTurnSpread { trackingSpread = false }
+        case .ended:
+            defer { trackingSpread = false }
+            guard trackingSpread, canTurnSpread else { return }
+            let delta = sender.translation(in: self), speed = sender.velocity(in: self)
+            if let step = PDFPageTurn.direction(translation: CGSize(width: delta.x, height: delta.y),
+                                                velocity: CGSize(width: speed.x, height: speed.y)) {
+                turnSpread?(step)
+            }
+        default:
+            trackingSpread = false
+        }
+    }
+
     @objc private func formulaPress(_ sender: UILongPressGestureRecognizer) {
         if sender.state == .began { showFormula(at: sender.location(in: self)) }
     }
@@ -307,7 +355,7 @@ private final class FittedPDFView: PDFView {
     }
 
     #if os(iOS)
-    private let holdDelegate = FormulaPressDelegate()
+    private let gestureDelegate = PDFGestureDelegate()
     var lookup = LookupAction()
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
@@ -368,7 +416,13 @@ private final class FittedPDFView: PDFView {
 }
 
 #if os(iOS)
-private final class FormulaPressDelegate: NSObject, UIGestureRecognizerDelegate {
+private final class PDFGestureDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard let pan = gestureRecognizer as? UIPanGestureRecognizer else { return true }
+        let velocity = pan.velocity(in: pan.view)
+        return (pan.view as? PDFView)?.displayMode == .twoUp && abs(velocity.x) > abs(velocity.y)
+    }
+
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool { true }
 }
@@ -385,6 +439,7 @@ private struct NativePDF {
     let verticalPadding: (top: CGFloat, bottom: CGFloat)
     let request: PDFPageRequest?
     var changed: (Int) -> Void
+    var turnSpread: (Int) -> Void
     var explain: (PDFFormulaSelection, CGPoint) -> Void
 
     @MainActor
@@ -413,7 +468,7 @@ private struct NativePDF {
 
     @MainActor private func make(_ coordinator: Coordinator) -> FittedPDFView {
         let view = FittedPDFView()
-        view.addFormulaGesture()
+        view.addReaderGestures()
         view.displaysPageBreaks = true
         view.pageShadowsEnabled = true
         coordinator.view = view
@@ -425,6 +480,7 @@ private struct NativePDF {
     @MainActor private func update(_ view: FittedPDFView, _ coordinator: Coordinator) {
         coordinator.changed = changed
         view.explain = explain
+        view.turnSpread = turnSpread
         coordinator.configuring = true
         defer { coordinator.configuring = false }
         #if os(iOS)
@@ -484,5 +540,51 @@ extension NativePDF: UIViewRepresentable {
 extension NativePDF: NSViewRepresentable {
     func makeNSView(context: Context) -> FittedPDFView { make(context.coordinator) }
     func updateNSView(_ view: FittedPDFView, context: Context) { update(view, context.coordinator) }
+}
+
+/// Two-finger trackpad swipes arrive as phased scroll events, not mouse drags.
+struct PDFTrackpadArea: NSViewRepresentable {
+    let turn: (Int) -> Void
+
+    func makeNSView(context: Context) -> Surface { Surface() }
+    func updateNSView(_ view: Surface, context: Context) { view.turn = turn }
+
+    final class Surface: NSView {
+        var turn: ((Int) -> Void)?
+        private var monitor: Any?
+        private var distance: CGSize?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            distance = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                self?.observe(event)
+                return event
+            }
+        }
+
+        private func observe(_ event: NSEvent) {
+            guard event.momentumPhase.isEmpty, !event.phase.isEmpty,
+                  event.window === window, window?.isKeyWindow == true, !isHiddenOrHasHiddenAncestor,
+                  event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                  !event.phase.contains(.cancelled) else { distance = nil; return }
+            if event.phase.contains(.began) {
+                distance = bounds.contains(convert(event.locationInWindow, from: nil)) ? .zero : nil
+            }
+            guard var delta = distance else { return }
+            delta.width += event.scrollingDeltaX
+            delta.height += event.scrollingDeltaY
+            distance = delta
+            if event.phase.contains(.ended) {
+                distance = nil
+                if let step = PDFPageTurn.direction(translation: delta) { turn?(step) }
+            }
+        }
+    }
 }
 #endif

@@ -86,7 +86,7 @@ struct PDFBilingualView: View {
                         canvas(mode: .original, viewport: viewport)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         Divider()
-                        Text(zoom > 1 ? "双击还原" : "双击放大 · 两侧同步")
+                        Text(zoom > 1 ? "拖动平移 · 双击还原" : "左右滑动翻页 · 双击放大")
                             .font(.caption).foregroundStyle(ink.opacity(0.75)).frame(height: 48)
                     }
                     .frame(width: left.width, height: left.height)
@@ -109,6 +109,8 @@ struct PDFBilingualView: View {
                         }
                         .frame(maxHeight: 270)
                         .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded(swipe))
                     }
                     Divider()
                     pagination.frame(height: 48)
@@ -118,6 +120,9 @@ struct PDFBilingualView: View {
             }
             .foregroundStyle(ink)
             .tint(ink)
+            #if os(macOS)
+            .background { PDFTrackpadArea(turn: turn) }
+            #endif
             .onChange(of: geo.size) { _, _ in resetZoom() }
             .onChange(of: left != nil) { _, split in
                 if split && mode == .original { mode = .translated }
@@ -144,6 +149,19 @@ struct PDFBilingualView: View {
     }
 
     private func resetZoom() { zoom = 1; pan = .zero }
+
+    private func turn(_ step: Int) {
+        guard zoom == 1, magnification == 1, detail == nil,
+              let target = PDFPageTurn.destination(from: page, step: step, count: pageCount,
+                                                    spread: false) else { return }
+        move(target)
+    }
+
+    private func swipe(_ value: DragGesture.Value) {
+        guard let step = PDFPageTurn.direction(translation: value.translation,
+                                               velocity: value.velocity) else { return }
+        turn(step)
+    }
 
     private func toolbar(split: Bool) -> some View {
         HStack(spacing: 4) {
@@ -207,12 +225,6 @@ struct PDFBilingualView: View {
                         .onChange(of: geo.frame(in: .global).origin) { _, new in origins[mode] = new }
                 }
             }
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.48, maximumDistance: 10)
-                .sequenced(before: DragGesture(minimumDistance: 0)).onEnded { value in
-                    if case .second(true, let drag?) = value {
-                        showFormula(at: drag.startLocation, mode: mode, position: position)
-                    }
-                })
             .accessibilityAction(named: "解释公式") {
                 let target = session.formulas.first.map { position.screenRect($0.bounds) } ?? position.page
                 showFormula(at: CGPoint(x: target.midX, y: target.midY), mode: mode, position: position)
@@ -233,12 +245,25 @@ struct PDFBilingualView: View {
                 zoom = max(1, min(5, zoom * value.magnification))
                 pan = PDFPageTransform(crop: crop, size: viewport, zoom: zoom, drag: pan).offset
             })
-            .simultaneousGesture(DragGesture(minimumDistance: 6)
-                .updating($drag) { value, state, _ in state = value.translation }
+            .simultaneousGesture(LongPressGesture(minimumDuration: 0.48, maximumDistance: 10)
+                .sequenced(before: DragGesture(minimumDistance: 0))
+                .exclusively(before: DragGesture(minimumDistance: 10))
+                .updating($drag) { value, state, _ in
+                    if case .second(let drag) = value { state = drag.translation }
+                }
                 .onEnded { value in
-                    let moved = CGSize(width: pan.width + value.translation.width,
-                                       height: pan.height + value.translation.height)
-                    pan = PDFPageTransform(crop: crop, size: viewport, zoom: zoom, drag: moved).offset
+                    switch value {
+                    case .first(.second(true, let hold?)):
+                        showFormula(at: hold.startLocation, mode: mode, position: position)
+                    case .first: break
+                    case .second(let drag):
+                        if zoom == 1 { swipe(drag) }
+                        else {
+                            let moved = CGSize(width: pan.width + drag.translation.width,
+                                               height: pan.height + drag.translation.height)
+                            pan = PDFPageTransform(crop: crop, size: viewport, zoom: zoom, drag: moved).offset
+                        }
+                    }
                 })
             .simultaneousGesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
                 .onEnded { value in
@@ -261,7 +286,8 @@ struct PDFBilingualView: View {
                     }
                 })
         } else {
-            Color.clear.frame(maxHeight: .infinity)
+            Color.clear.frame(maxHeight: .infinity).contentShape(Rectangle())
+                .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded(swipe))
         }
     }
 
