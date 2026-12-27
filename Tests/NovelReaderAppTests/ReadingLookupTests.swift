@@ -64,6 +64,18 @@ private final class LookupStub: URLProtocol, @unchecked Sendable {
 
 @MainActor
 final class ReadingLookupTests: XCTestCase {
+    #if os(macOS) && MAC_APP_STORE
+    // These tests exercise request state after consent. MacConsentTests covers the prompt.
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        try XCTSkipUnless(Bundle.main.bundleIdentifier == "com.apple.dt.xctest.tool")
+        let key = AssistantPreferences.consentKey(.deepSeek)
+        let wasGranted = UserDefaults.standard.object(forKey: key) as? Bool
+        UserDefaults.standard.set(true, forKey: key)
+        addTeardownBlock { UserDefaults.standard.set(wasGranted, forKey: key) }
+    }
+    #endif
+
     private func exchange(_ reply: LookupStub.Exchange.Reply) -> LookupStub.Exchange {
         let exchange = LookupStub.Exchange(reply)
         LookupStub.register(exchange)

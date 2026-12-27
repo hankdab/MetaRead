@@ -1,6 +1,10 @@
 # MetaRead (元阅)
 
 <p align="center">
+  <img src="Sources/NovelReaderApp/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon-128.png" alt="MetaRead" width="80" />
+</p>
+
+<p align="center">
   <b>An open-source reader for your personal library</b><br/>
   iOS · iPadOS · macOS · tvOS · Android · HarmonyOS
 </p>
@@ -19,6 +23,15 @@
 ---
 
 ## About
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.2/mac/01-Shelf.png" width="49%" alt="Mac bookshelf" />
+  <img src="docs/screenshots/v0.2.2/mac/02-Reader.png" width="49%" alt="Side-by-side reading on Mac" />
+</p>
+
+The Mac App Store build runs in a sandbox. To copy books from the standalone Mac app, quit that app, open Settings → Backup → 从旧版 Mac 迁入图书 and choose `~/Library/Application Support/NovelReaderApp`. This adds local TXT, EPUB and PDF books with their reading progress and skips duplicate IDs and PDFs with missing originals. Your old library stays intact. Add network books, servers, credentials and custom fonts separately. The standalone app continues to use the original library.
+
+For the store variant only, pass `-xcconfig Config/MacAppStore.xcconfig` to the NovelReader-macOS scheme. This build requests permission before sending selected text to each provider. You can revoke permission in Settings. [Privacy information in Chinese](./PRIVACY.md)
 
 **MetaRead (元阅)** derives each book's spine from its cover. Tap a cover or the book icon to resume reading. The icon fills with white as you read. The native iPhone, iPad and Mac apps support local TXT, EPUB and PDF files, [Legado Reader Server](https://github.com/hectorqin/reader), WebDAV and configurable book sources. Apple TV has its own server client.
 

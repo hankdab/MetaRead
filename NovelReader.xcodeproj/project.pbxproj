@@ -53,6 +53,7 @@
 		54C58DECE37A2AEED5ED4327 /* CoverBindingArtwork.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8BBD4B0E5F2F599B222AD604 /* CoverBindingArtwork.swift */; };
 		55769A75C6A9C9C0AD9B1D85 /* CloudSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32B69ED5EB0F047AE26F8512 /* CloudSyncService.swift */; };
 		5A37B4A137F251E3EAB39403 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10E58C70A8648AFB8992FE3 /* SettingsView.swift */; };
+		5BFF36C5895D7312E49EF2E0 /* MacLibraryMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43A9E4F7F1A0B7DB06E39787 /* MacLibraryMigration.swift */; };
 		5D48DCC42C4A9E4FB274F5B9 /* ReaderViewportLayout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F3DC707A42650EE87FAE360 /* ReaderViewportLayout.swift */; };
 		5E35D7BAB7341C9C59020955 /* ReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0922F57FC7B776E1F1992B8E /* ReaderView.swift */; };
 		5ECB0D6C75BE033EEAFB8061 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99919F2AF8E7F4865AA2BAAF /* DownloadsView.swift */; };
@@ -75,6 +76,7 @@
 		9221F2ED53D2033509879977 /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8B1644F00AB1EFA3B92651 /* Components.swift */; };
 		9309CC0C2EAA71EC45A926A5 /* PDFReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 690DBF36336317FDB00582AA /* PDFReaderView.swift */; };
 		95599D0FB4E52D1DACF4AE13 /* SourceHanSerifCN-Medium.otf in Resources */ = {isa = PBXBuildFile; fileRef = 0EB8C028E33CA381AF6F15E2 /* SourceHanSerifCN-Medium.otf */; };
+		96BA6122B07B81D9A2243058 /* MacLibraryMigration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43A9E4F7F1A0B7DB06E39787 /* MacLibraryMigration.swift */; };
 		9766CCF873A680C7D795ED7A /* ReaderPaginator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D9048E5569CB60EA4772184 /* ReaderPaginator.swift */; };
 		9A13D2A1BFF0B040888ADE5E /* NovelCatalogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CCA44EB9AC499004EA477DB4 /* NovelCatalogView.swift */; };
 		9A86085508065EA3C15AB285 /* ReaderPaginator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D9048E5569CB60EA4772184 /* ReaderPaginator.swift */; };
@@ -96,6 +98,7 @@
 		BD3CE67AE0ADF9305AC10300 /* SampleText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BBDE8870A62A8051B8AF128 /* SampleText.swift */; };
 		BF30FB976F5413C03BF492BD /* SpineShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = F4F4A749067EEBB02CE35814 /* SpineShelf.swift */; };
 		BF39F0FA205EAB301C2E7946 /* DownloadsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99919F2AF8E7F4865AA2BAAF /* DownloadsView.swift */; };
+		BFBAE7448E6296DB75936456 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = B4DDF495B6D17D587E6B02BE /* PrivacyInfo.xcprivacy */; };
 		C0EC5CA54DC090A4A14390F4 /* Storage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 27FCF6BC5A5024D227F8B558 /* Storage.swift */; };
 		C26AA1FBBAD2BE73265661EF /* Components.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B8B1644F00AB1EFA3B92651 /* Components.swift */; };
 		C42FDFD7159B65A48FC3F761 /* README.txt in Resources */ = {isa = PBXBuildFile; fileRef = C16328C96D62AEBEA78E5C8F /* README.txt */; };
@@ -145,6 +148,7 @@
 		2F9D31BBB7B83DC51C90A3DC /* Zhuque-OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Zhuque-OFL.txt"; sourceTree = "<group>"; };
 		32B69ED5EB0F047AE26F8512 /* CloudSyncService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncService.swift; sourceTree = "<group>"; };
 		40D4B02458EFA3D87B284961 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		43A9E4F7F1A0B7DB06E39787 /* MacLibraryMigration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacLibraryMigration.swift; sourceTree = "<group>"; };
 		478C829DA4CA89EB9FD40D1D /* NovelReader-tvOS.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = "NovelReader-tvOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4C8A341200F6CD25C09DBC40 /* NovelReader-macOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "NovelReader-macOS.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		4DB6DBAFCC8303EE47ABBF2A /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
@@ -317,6 +321,7 @@
 			isa = PBXGroup;
 			children = (
 				946C037FE2A9949A5FC03545 /* FontPickerView.swift */,
+				43A9E4F7F1A0B7DB06E39787 /* MacLibraryMigration.swift */,
 				CAED4200855CEC8F47766044 /* ReadingAssistantSettings.swift */,
 				E10E58C70A8648AFB8992FE3 /* SettingsView.swift */,
 			);
@@ -531,6 +536,7 @@
 			files = (
 				E0672FCB2DC8D769AB57BF8A /* Assets.xcassets in Resources */,
 				087D2D4D54CCE4C34AEAC1F2 /* LXGWWenKaiLite-Regular.ttf in Resources */,
+				BFBAE7448E6296DB75936456 /* PrivacyInfo.xcprivacy in Resources */,
 				AD5B50BEB04249896A4B97AF /* README.md in Resources */,
 				A7659C9500E53531D3AB6FBB /* README.txt in Resources */,
 				BBDC03B70471A204AD87BE53 /* SourceHanSerif-OFL.txt in Resources */,
@@ -599,6 +605,7 @@
 				8F29B0F6516F260A1FD874F6 /* GoNovelClient.swift in Sources */,
 				3B5A20BE635F06B06EE9EE8C /* LegadoAdapter.swift in Sources */,
 				30EF667FAA4EC4ACDABD345C /* LookupPresentation.swift in Sources */,
+				96BA6122B07B81D9A2243058 /* MacLibraryMigration.swift in Sources */,
 				AEA1C7040786418C118A52A7 /* Models.swift in Sources */,
 				1CB088738559F29FA1C09B9C /* NASView.swift in Sources */,
 				1AC840BAA9144B0616345CB8 /* NativeReaderViews.swift in Sources */,
@@ -659,6 +666,7 @@
 				C5378AC038C0BDF56649D24A /* GoNovelClient.swift in Sources */,
 				A3FAE1B7DAB59616752E3DC6 /* LegadoAdapter.swift in Sources */,
 				3D1B1F4D81D132A608EB2B54 /* LookupPresentation.swift in Sources */,
+				5BFF36C5895D7312E49EF2E0 /* MacLibraryMigration.swift in Sources */,
 				A83D3A8FBD7DF29D8C710E9F /* Models.swift in Sources */,
 				9F2EED0202F21CCAEDAE01CB /* NASView.swift in Sources */,
 				4016CEC23B3EEB4AE53C22CF /* NativeReaderViews.swift in Sources */,

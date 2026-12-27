@@ -15,6 +15,7 @@ final class AppStore: ObservableObject {
     @Published var discoveredNASServices: [NASDiscoveryResult] = []
     @Published var activityMessage = ""
     @Published var isLibraryLoading = true
+    private(set) var didLoadLibrarySuccessfully = false
     @Published var isSourceSearching = false
     @Published var sourceSearchProgress = 0.0
     @Published var pendingReaderSyncBookIDs: Set<UUID> = []
@@ -166,6 +167,7 @@ final class AppStore: ObservableObject {
     }
 
     private func applyLoadedSnapshot(_ snapshot: LibrarySnapshot) {
+        didLoadLibrarySuccessfully = true
         var repairedPaths = false
         books = snapshot.books.map { book in
             var repaired = book
@@ -224,6 +226,15 @@ final class AppStore: ObservableObject {
         needsFullSave = true
         saveMetadata()
     }
+
+    #if os(macOS)
+    /// A local migration needs a full chapter checkpoint, without rewriting Keychain entries.
+    func appendMigratedBooks(_ additions: [Book]) async throws {
+        books.append(contentsOf: additions)
+        needsFullSave = true
+        try await writeSnapshot()
+    }
+    #endif
 
     func saveChapter(_ book: Book, at index: Int) {
         let chapter = book.chapters[index]

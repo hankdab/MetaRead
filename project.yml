@@ -80,6 +80,8 @@ targets:
       - path: Sources/NovelReaderApp/Resources
         excludes:
           - LaunchScreen.storyboard
+      - path: Config/PrivacyInfo.xcprivacy
+        buildPhase: resources
     dependencies:
       - sdk: JavaScriptCore.framework
       - sdk: Security.framework
@@ -91,6 +93,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.books
         NSLocalNetworkUsageDescription: 用于发现并连接家中的 NAS 服务。
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

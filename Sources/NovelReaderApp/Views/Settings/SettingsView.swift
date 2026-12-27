@@ -37,7 +37,11 @@ struct SettingsView: View {
                         readingStyleCard
                         syncCard
                         backupCard
-
+                        Link(destination: URL(string: "https://github.com/hankdab/MetaRead/blob/main/PRIVACY.md")!) {
+                            Label("隐私政策", systemImage: "hand.raised")
+                                .foregroundStyle(AppTheme.ink)
+                        }
+                        .padding(.vertical, 8)
                     }
                     .frame(maxWidth: 680)
                     .padding(.horizontal, 18)
@@ -225,6 +229,12 @@ struct SettingsView: View {
             PremiumSectionLabel(title: "备份")
             PremiumCard {
                 VStack(spacing: 0) {
+                    #if os(macOS) && MAC_APP_STORE
+                    settingsLink("从旧版 Mac 迁入图书", detail: "保留当前书架，只追加本地图书和进度", icon: "books.vertical") {
+                        MacLibraryMigrationView()
+                    }
+                    RowDivider()
+                    #endif
                     settingsActionRow(title: "导出书库备份", subtitle: "保存书架、书源和阅读状态", icon: "square.and.arrow.up") {
                         backupDocument = LibraryBackupDocument(data: store.exportLibraryBackup() ?? Data())
                         isBackupExporterPresented = true

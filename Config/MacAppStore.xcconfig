@@ -1,0 +1,14 @@
+// Pass only to the NovelReader-macOS scheme with xcodebuild -xcconfig.
+// Local builds keep their original identifier and Application Support path.
+PRODUCT_BUNDLE_IDENTIFIER = com.cyberzen.reader
+PRODUCT_NAME = 元阅
+PRODUCT_MODULE_NAME = NovelReader_macOS
+CODE_SIGN_ENTITLEMENTS = Config/MacAppStore.entitlements
+CODE_SIGN_STYLE = Automatic
+ENABLE_APP_SANDBOX = YES
+ENABLE_HARDENED_RUNTIME = YES
+ENABLE_OUTGOING_NETWORK_CONNECTIONS = YES
+ENABLE_USER_SELECTED_FILES = readwrite
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) MAC_APP_STORE
+ONLY_ACTIVE_ARCH = NO
+CURRENT_PROJECT_VERSION = 2026.12.28

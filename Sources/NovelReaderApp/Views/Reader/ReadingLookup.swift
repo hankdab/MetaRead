@@ -10,6 +10,9 @@ enum LookupMode: String, CaseIterable, Sendable {
 final class ReadingLookup: ObservableObject, Identifiable {
     enum Phase {
         case loading, translated(String), searched(SearchAnswer), failed(TranslationError)
+        #if os(macOS) && MAC_APP_STORE
+        case awaitingConsent
+        #endif
     }
 
     let mode: LookupMode
@@ -44,6 +47,13 @@ final class ReadingLookup: ObservableObject, Identifiable {
             do {
                 try Task.checkCancellation()
                 let key = try readKey(provider)
+                #if os(macOS) && MAC_APP_STORE
+                guard !key.isEmpty else { throw TranslationError.missingKey }
+                guard UserDefaults.standard.bool(forKey: AssistantPreferences.consentKey(provider)) else {
+                    self?.phase = .awaitingConsent
+                    return
+                }
+                #endif
                 let result: Phase
                 switch mode {
                 case .translate:
@@ -60,10 +70,21 @@ final class ReadingLookup: ObservableObject, Identifiable {
         }
     }
 
+    #if os(macOS) && MAC_APP_STORE
+    func allowSharingAndStart() {
+        guard case .awaitingConsent = phase else { return }
+        UserDefaults.standard.set(true, forKey: AssistantPreferences.consentKey(provider))
+        start()
+    }
+    #endif
+
     func cancel() {
         operation?.cancel()
         operation = nil
         if case .loading = phase { phase = .failed(.cancelled) }
+        #if os(macOS) && MAC_APP_STORE
+        if case .awaitingConsent = phase { phase = .failed(.cancelled) }
+        #endif
     }
 
     deinit { operation?.cancel() }
@@ -133,6 +154,17 @@ struct LookupBubble: View {
                     Text(lookup.provider.title + "  ·  " + (lookup.mode == .translate ? lookup.language : "联网搜索"))
                         .font(.subheadline).foregroundStyle(accent)
                     switch lookup.phase {
+                    #if os(macOS) && MAC_APP_STORE
+                    case .awaitingConsent:
+                        Text("允许向 \(lookup.provider.title) 发送选中文字吗？").font(.headline)
+                        Text("每次你点翻译或搜索时，元阅会发送选中文字和模型、语言等必要参数。联网搜索可能将查询交给搜索服务。两项功能都可能产生 API 费用。你可随时在划词设置中撤销授权。")
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack(spacing: 16) {
+                            Button("取消", action: close).buttonStyle(.bordered)
+                            Button("允许并\(lookup.mode.rawValue)", action: lookup.allowSharingAndStart)
+                                .buttonStyle(.borderedProminent)
+                        }
+                    #endif
                     case .loading:
                         HStack(spacing: 12) {
                             ProgressView().controlSize(.small)

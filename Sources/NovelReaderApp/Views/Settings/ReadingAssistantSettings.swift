@@ -33,6 +33,12 @@ enum AssistantPreferences {
         "readingAssistant.model.\(provider.rawValue)"
     }
 
+    #if os(macOS) && MAC_APP_STORE
+    static func consentKey(_ provider: TranslationProvider) -> String {
+        "readingAssistant.shareSelection.v1.\(provider.rawValue)"
+    }
+    #endif
+
     static func model(for provider: TranslationProvider) -> String {
         UserDefaults.standard.string(forKey: modelKey(provider)) ?? provider.defaultModel
     }
@@ -98,9 +104,15 @@ private struct AssistantProviderFields: View {
     @State private var model: String
     @State private var savedModel: String
     @State private var invalidModel = false
+    #if os(macOS) && MAC_APP_STORE
+    @AppStorage private var sharingAllowed: Bool
+    #endif
 
     init(provider: TranslationProvider) {
         self.provider = provider
+        #if os(macOS) && MAC_APP_STORE
+        _sharingAllowed = AppStorage(wrappedValue: false, AssistantPreferences.consentKey(provider))
+        #endif
         let value = AssistantPreferences.model(for: provider)
         _model = State(initialValue: value)
         _savedModel = State(initialValue: value)
@@ -114,6 +126,16 @@ private struct AssistantProviderFields: View {
                 if phase == .background { draftKey = "" }
             }
         modelSection
+        #if os(macOS) && MAC_APP_STORE
+        Section("划词授权") {
+            if sharingAllowed {
+                Button("撤销向 \(provider.title) 发送选中文字的授权") { sharingAllowed = false }
+            } else {
+                Text("首次向 \(provider.title) 发送选中文字前，元阅会征求你的同意。")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        #endif
     }
 
     private var keySection: some View {
@@ -221,6 +243,9 @@ private struct AssistantProviderFields: View {
         guard removing || !value.isEmpty else { return }
         do {
             try TranslationKeys.save(removing ? "" : value, for: provider)
+            #if os(macOS) && MAC_APP_STORE
+            sharingAllowed = false
+            #endif
             draftKey = ""
             keyError = nil
             keyUpdated = hasKey == true && !removing

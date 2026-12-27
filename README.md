@@ -12,6 +12,7 @@
 <p align="center">
   <a href="#功能特性">功能特性</a> •
   <a href="#截图">截图</a> •
+  <a href="./PRIVACY.md">隐私政策</a> •
   <a href="#安装与运行">安装与运行</a> •
   <a href="#致谢">致谢</a> •
   <a href="#许可证">许可证</a>
@@ -41,6 +42,17 @@
 ## 功能特性
 
 以下介绍 iOS、iPadOS 和 macOS 的主要功能。Android 与 HarmonyOS 的导入格式、存储和离线限制见[普通手机版说明](./MobileReader/README.md)。
+
+### Mac 书架和并排阅读
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.2/mac/01-Shelf.png" width="49%" alt="Mac 书架和封面取色书脊" />
+  <img src="docs/screenshots/v0.2.2/mac/02-Reader.png" width="49%" alt="Mac 上并排查看书架和阅读正文" />
+</p>
+
+当前主分支为 iPhone、iPad、Mac、Android 和鸿蒙统一了红日与翻页图标。书架里的黑白进度图标保持不变。Mac 版可在同一窗口中并排查看书架和正文。[查看 Mac 设置截图](./docs/screenshots/v0.2.2/mac/03-Settings.png)
+
+普通 Mac 版沿用旧书库。Mac App Store 版有独立沙盒，首次迁入时请先退出旧版，再进入「设置 → 备份 → 从旧版 Mac 迁入图书」。选择 `~/Library/Application Support/NovelReaderApp` 文件夹。迁入只追加未重复的本地 TXT、EPUB、PDF 和阅读进度。缺少原件的 PDF 会跳过。网络书、服务连接、密钥和自定义字体需另行添加。旧库不会被改写。
 
 ### v0.2.2 · 划词翻译与联网搜索
 
@@ -138,6 +150,12 @@ swift test
 
 # 或打开 Xcode 工程
 open NovelReader.xcodeproj
+```
+
+修改 `project.yml` 或添加 Swift 文件后，用 `bash scripts/generate-xcode.sh` 重新生成工程。普通 Mac 构建沿用原有应用标识。只有构建 Mac App Store 版时，才给 `NovelReader-macOS` 传入 `-xcconfig Config/MacAppStore.xcconfig`。该配置启用沙盒、旧书库迁入和按服务商分别授权的划词请求。自行分发时需要使用自己团队的签名与包名。可以用以下命令单独验证这个配置的 Swift 逻辑。
+
+```bash
+swift test -Xswiftc -DMAC_APP_STORE
 ```
 
 ### 连接阅读服务器

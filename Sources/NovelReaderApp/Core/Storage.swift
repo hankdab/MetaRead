@@ -129,33 +129,82 @@ final class SQLiteLibraryStorage: LibraryStorage {
         try? migrate()
     }
 
+    #if os(macOS)
+    /// For an explicitly selected, closed library only. Never run schema migrations
+    /// or let SQLite create a journal or shared-memory file in the old library.
+    init(readOnlyLibrary url: URL) throws {
+        // Foundation shortens /private/var to /var, a symlink rejected by NOFOLLOW.
+        // Resolve only the user-selected parent, never the SQLite file itself.
+        guard let parent = realpath(url.deletingLastPathComponent().path, nil) else {
+            throw StorageError.sqlite("无法访问旧版书库文件夹。")
+        }
+        defer { free(parent) }
+        let canonical = URL(filePath: String(cString: parent), directoryHint: .isDirectory).appending(component: url.lastPathComponent)
+        var components = URLComponents(url: canonical, resolvingAgainstBaseURL: false)
+        components?.queryItems = [URLQueryItem(name: "immutable", value: "1")]
+        guard let uri = components?.string,
+              sqlite3_open_v2(uri, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK
+        else { throw StorageError.sqlite("无法以只读方式打开旧版书库。") }
+        try query("PRAGMA trusted_schema = OFF")
+    }
+
+    func localBooksForMigration(excluding existing: Set<UUID>) throws -> [Book] {
+        var hasChapters = false
+        try query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='chapter_contents'") { _ in
+            hasChapters = true
+        }
+        // Ignore unrelated settings, including legacy connection credentials.
+        struct BookList: Decodable { var books: [Book] }
+        guard let catalog = try snapshot(for: "snapshot", as: BookList.self) else { return [] }
+        var seen = existing
+        var books = catalog.books.filter {
+            $0.format != .web && $0.isReaderServerBacked != true && $0.novelIdentity == nil && seen.insert($0.id).inserted
+        }
+        if let legacy = try snapshot(for: "legacy_contents", as: BookList.self) {
+            mergeLegacyContents(legacy.books, into: &books)
+        }
+        if hasChapters {
+            for index in books.indices {
+                try Task.checkCancellation()
+                let contents = try contents(for: books[index].id)
+                books[index].mergeContents(contents)
+            }
+        }
+        return books
+    }
+    #endif
+
     deinit {
         sqlite3_close(db)
     }
 
-    private func snapshot(for key: String) throws -> LibrarySnapshot? {
-        var snapshot: LibrarySnapshot?
+    private func snapshot<Value: Decodable>(for key: String, as type: Value.Type) throws -> Value? {
+        var snapshot: Value?
         try query("SELECT value FROM app_storage WHERE key = ?", [key]) { row in
             guard let bytes = sqlite3_column_blob(row, 0) else { throw StorageError.sqlite("书库快照为空") }
             let data = Data(bytes: bytes, count: Int(sqlite3_column_bytes(row, 0)))
-            snapshot = try JSONDecoder.appDecoder.decode(LibrarySnapshot.self, from: data)
+            snapshot = try JSONDecoder.appDecoder.decode(type, from: data)
         }
         return snapshot
     }
 
     func loadMetadata() throws -> LibrarySnapshot {
-        var metadata = try snapshot(for: "snapshot") ?? LibrarySnapshot(books: [], sources: [], nasConnections: [],
+        var metadata = try snapshot(for: "snapshot", as: LibrarySnapshot.self) ?? LibrarySnapshot(books: [], sources: [], nasConnections: [],
                                                                          downloads: [], readerTheme: .classic)
         // A metadata-only checkpoint can precede the first full legacy migration.
-        if let legacy = try snapshot(for: "legacy_contents") {
-            let books = Dictionary(legacy.books.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            for index in metadata.books.indices {
-                guard let book = books[metadata.books[index].id] else { continue }
-                let contents = Dictionary(book.chapters.map { ($0.id, $0.localText) }, uniquingKeysWith: { first, _ in first })
-                metadata.books[index].mergeContents(contents)
-            }
+        if let legacy = try snapshot(for: "legacy_contents", as: LibrarySnapshot.self) {
+            mergeLegacyContents(legacy.books, into: &metadata.books)
         }
         return metadata
+    }
+
+    private func mergeLegacyContents(_ legacy: [Book], into books: inout [Book]) {
+        let byID = Dictionary(legacy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        for index in books.indices {
+            guard let book = byID[books[index].id] else { continue }
+            let contents = Dictionary(book.chapters.map { ($0.id, $0.localText) }, uniquingKeysWith: { first, _ in first })
+            books[index].mergeContents(contents)
+        }
     }
 
     func contents(for bookID: UUID) throws -> [UUID: String] {
