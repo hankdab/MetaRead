@@ -4,6 +4,6 @@
   "version": "1.0.0",
   "description": "YuanYue HarmonyOS mobile client",
   "author": "YuanYue",
-  "license": "MIT",
+  "license": "LicenseRef-MITNC-1.0",
   "dependencies": {}
 }

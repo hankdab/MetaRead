@@ -5,7 +5,8 @@
 </p>
 
 <p align="center">
-  <b>An open-source reader for your personal library</b><br/>
+  <b>A reader for your personal library</b><br/>
+  Source available · <a href="./LICENSE">MITNC-1.0</a><br/>
   iOS · iPadOS · macOS · tvOS · Android · HarmonyOS
 </p>
 
@@ -173,4 +174,6 @@ Sources/NovelReaderApp
 
 ## License
 
-Project code is licensed under the [MIT License](./LICENSE). The bundled [fonts](./Sources/NovelReaderApp/Resources/Fonts/README.md) use SIL OFL 1.1. The phone reader includes the [MIT notice for fflate](./MobileReader/web/vendor/fflate.LICENSE).
+MetaRead's own code is available under [MIT + NO CLAUDE (MITNC-1.0)](./LICENSE). Section 2 excludes Anthropic, its affiliates and the other parties and systems it defines. Other users may use, modify, distribute and sell the software subject to the license terms. Redistributions must preserve the required notices and the Section 2 restrictions.
+
+Copies previously released under the [MIT License](https://github.com/hankdab/MetaRead/blob/a7704480e687ceaeb9a1297ccb3071037fb7251c/LICENSE) retain those terms. The bundled [fonts](./Sources/NovelReaderApp/Resources/Fonts/README.md) use SIL OFL 1.1. The phone reader includes the [MIT notice for fflate](./MobileReader/web/vendor/fflate.LICENSE).

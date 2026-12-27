@@ -5,7 +5,8 @@
 </p>
 
 <p align="center">
-  <b>一款管理和阅读个人藏书的开源阅读器</b><br/>
+  <b>一款管理和阅读个人藏书的阅读器</b><br/>
+  源码公开 · <a href="./LICENSE">MITNC-1.0</a><br/>
   iPhone · iPhone Duo · iPad · macOS · tvOS · Android · HarmonyOS
 </p>
 
@@ -239,4 +240,6 @@ Sources/NovelReaderTVApp   # tvOS 阅读服务器客户端
 
 ## 许可证
 
-项目代码使用 [MIT License](./LICENSE)。内置字体遵循 [SIL Open Font License 1.1](./Sources/NovelReaderApp/Resources/Fonts/README.md)，手机版使用的 fflate 保留[原项目 MIT 声明](./MobileReader/web/vendor/fflate.LICENSE)。
+元阅自有代码采用 [MIT + NO CLAUDE（MITNC-1.0）](./LICENSE)。第 2 条所列的排除方（包括 Anthropic、其关联方及条款涵盖的系统）不获授权。其他使用者可在遵守许可条件的前提下使用、修改、分发和商用。再分发时须保留许可要求的声明及第 2 条限制。
+
+此前按 [MIT 许可证](https://github.com/hankdab/MetaRead/blob/a7704480e687ceaeb9a1297ccb3071037fb7251c/LICENSE) 发布的副本仍适用原许可。内置字体遵循 [SIL Open Font License 1.1](./Sources/NovelReaderApp/Resources/Fonts/README.md)，手机版使用的 fflate 保留[原项目 MIT 声明](./MobileReader/web/vendor/fflate.LICENSE)。
