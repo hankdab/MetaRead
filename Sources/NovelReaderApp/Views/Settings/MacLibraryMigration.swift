@@ -18,7 +18,7 @@ struct MacLibraryMigrationView: View {
                     Text("~/Library/Application Support/NovelReaderApp")
                         .font(.system(.body, design: .monospaced))
                         .textSelection(.enabled)
-                    Text("只追加未迁入的本地 TXT、EPUB 和 PDF，保留阅读进度。尽可能复制原书、封面和插图，缺少原件的 PDF 会跳过。网络书、书源、连接、密钥和自定义字体需另行添加。")
+                    Text("只追加未迁入的本地 TXT、EPUB、PDF 和 CBZ / ZIP 漫画，保留阅读进度。尽可能复制原书、封面和插图，缺少原件的 PDF 和漫画会跳过。网络书、书源、连接、密钥和自定义字体需另行添加。")
                         .foregroundStyle(AppTheme.mutedInk)
                     HStack {
                         Button("选择旧版书库并迁入…") { choosing = true }
@@ -166,8 +166,8 @@ struct MacLibraryMigration: Sendable {
         var book = original
         let path = book.localURL.flatMap(LibraryCache.relativeAppSupportPath)
         let file = path.flatMap { $0.hasPrefix("Cache/") ? asset($0) : nil }
-        let hasOriginal = file?.pathExtension.lowercased() == book.format.rawValue
-        guard !book.chapters.isEmpty, book.format == .pdf ? hasOriginal : book.chapters.contains(where: \.hasReaderText) else {
+        let hasOriginal = file.flatMap(BookFormat.localFileFormat) == book.format
+        guard !book.chapters.isEmpty, book.format.requiresOriginalFile ? hasOriginal : book.chapters.contains(where: \.hasReaderText) else {
             skipped += 1
             return
         }

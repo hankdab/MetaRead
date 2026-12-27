@@ -18,7 +18,13 @@ extension GeometryProxy {
 }
 
 struct ReaderViewportLayout: Equatable, Sendable {
+    static func hasSideStatusArea(size: CGSize, insets: EdgeInsets) -> Bool {
+        // Keep camera clearance on short landscape phones and devices with a symmetric inset.
+        (size.width < size.height || size.height >= 560) && insets.trailing >= 48 && insets.leading < 48
+    }
+
     let size: CGSize
+    let division: CGRect?
     let left: CGRect
     let right: CGRect?
     let spine: CGRect?
@@ -40,6 +46,7 @@ struct ReaderViewportLayout: Equatable, Sendable {
             (($0.height >= size.height * 0.7 && $0.minX >= 110 && size.width - $0.maxX >= 110) ||
              ($0.width >= size.width * 0.7 && $0.minY >= 100 && size.height - $0.maxY >= 100))
         }
+        division = fold
         let horizontal = fold.flatMap { $0.width > $0.height ? $0 : nil }
         let vertical = fold.flatMap { $0.height >= $0.width ? $0 : nil }
         // Keep spread and sidebar availability stable when the controls reserve a gutter.

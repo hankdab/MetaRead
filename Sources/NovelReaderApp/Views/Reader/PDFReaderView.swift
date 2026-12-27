@@ -54,11 +54,12 @@ struct PDFReaderView: View {
             let canvasHex = Self.canvasHex(for: theme.backgroundHex)
             let overlay = ReaderOverlayLayout(size: geo.size, trailingSafeArea: geo.safeAreaInsets.trailing,
                                               topSafeArea: geo.safeAreaInsets.top, bottomSafeArea: geo.safeAreaInsets.bottom)
-            let size = overlay.readingSize(showsHUD: showsHUD, showsScrubber: showsScrubber)
+            // Float the tools over the page. Opening a menu must not refit or shift the document.
+            let size = geo.size
             let layout = ReaderViewportLayout(size: size, divisions: geo.readerDivisions, mode: .paged,
                                               dualPage: theme.effectiveDualPageWhenUnfolded, viewportWidth: geo.size.width)
             let spread = layout.isSpread && geo.size.width > geo.size.height
-            let fullVerticalHeight = size.height + geo.safeAreaInsets.top + (showsScrubber ? 0 : geo.safeAreaInsets.bottom)
+            let fullVerticalHeight = size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
             ZStack(alignment: .topLeading) {
                 Color(hex: canvasHex).ignoresSafeArea()
                 if let document {
@@ -72,14 +73,18 @@ struct PDFReaderView: View {
                     NativePDF(document: document, mode: theme.readingMode, spread: spread,
                               paper: canvasHex,
                               verticalPadding: (top: max(6, geo.safeAreaInsets.top * 0.45),
-                                                bottom: max(6, (showsScrubber ? 6 : geo.safeAreaInsets.bottom * 0.45))),
-                              request: jump, changed: { index in if !bilingual { record(index) } },
+                                                bottom: max(6, geo.safeAreaInsets.bottom * 0.45)),
+                              request: jump, currentPage: page, changed: { index in if !bilingual { record(index) } },
                               turnSpread: { turn($0, spread: true) },
                               explain: { selection, point in
                                   let origin = geo.frame(in: .global).origin
                                   presentFormula(selection, CGPoint(x: point.x + region.minX + origin.x,
                                                                     y: point.y + region.minY + origin.y))
                               })
+                        #if os(iOS)
+                        // Replacing a live PDFKit page controller can re-enter SwiftUI's focus update.
+                        .id(theme.readingMode == .paged && !spread)
+                        #endif
                         .frame(width: region.width, height: region.height)
                         .simultaneousGesture(SpatialTapGesture().onEnded { tap in
                             if abs(tap.location.x - region.width / 2) < region.width * 0.25 {
@@ -356,6 +361,16 @@ private final class FittedPDFView: PDFView {
 
     #if os(iOS)
     private let gestureDelegate = PDFGestureDelegate()
+    // SwiftUI already provides the reading bounds. Do not let PDFKit reserve Duo's
+    // hidden status column a second time when fitting the current page.
+    override var safeAreaInsets: UIEdgeInsets {
+        var insets = super.safeAreaInsets
+        if ReaderViewportLayout.hasSideStatusArea(size: bounds.size,
+              insets: EdgeInsets(top: insets.top, leading: insets.left, bottom: insets.bottom, trailing: insets.right)) {
+            insets.right = 0
+        }
+        return insets
+    }
     var lookup = LookupAction()
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
@@ -438,6 +453,7 @@ private struct NativePDF {
     let paper: String
     let verticalPadding: (top: CGFloat, bottom: CGFloat)
     let request: PDFPageRequest?
+    let currentPage: Int
     var changed: (Int) -> Void
     var turnSpread: (Int) -> Void
     var explain: (PDFFormulaSelection, CGPoint) -> Void
@@ -447,13 +463,13 @@ private struct NativePDF {
         weak var view: FittedPDFView?
         var requestID: UUID?
         weak var requestedPage: PDFPage?
+        var restoring = false
         var configuring = false
-        var pageController = false
         var paper: String?
         var changed: ((Int) -> Void)?
 
         @objc func pageDidChange() {
-            guard !configuring, let view, let page = view.currentPage,
+            guard !configuring, !restoring, let view, let page = view.currentPage,
                   let document = view.document else { return }
             if let requestedPage, view.displayMode == .twoUp, view.visiblePages.contains(requestedPage) {
                 changed?(document.index(for: requestedPage))
@@ -468,6 +484,9 @@ private struct NativePDF {
 
     @MainActor private func make(_ coordinator: Coordinator) -> FittedPDFView {
         let view = FittedPDFView()
+        #if os(iOS)
+        if mode == .paged && !spread { view.usePageViewController(true) }
+        #endif
         view.addReaderGestures()
         view.displaysPageBreaks = true
         view.pageShadowsEnabled = true
@@ -499,13 +518,6 @@ private struct NativePDF {
         view.pageBreakMargins = NSEdgeInsets(top: verticalPadding.top, left: 8, bottom: verticalPadding.bottom, right: 8)
         #endif
         if layoutChanged {
-            #if os(iOS)
-            let controller = mode == .paged && !spread
-            if coordinator.pageController != controller {
-                view.usePageViewController(controller)
-                coordinator.pageController = controller
-            }
-            #endif
             view.displayMode = display
             view.displaysAsBook = spread
             view.displayDirection = mode == .paged ? .horizontal : .vertical
@@ -521,9 +533,42 @@ private struct NativePDF {
             #endif
             coordinator.paper = paper
         }
-        if let request, request.id != coordinator.requestID, let page = document.page(at: request.index) {
+        // A swipe can move past the last explicit jump. Restore what is actually on screen.
+        if let request, request.id != coordinator.requestID,
+           let page = document.page(at: newDocument ? currentPage : request.index) {
             coordinator.requestID = request.id
             coordinator.requestedPage = page
+            #if os(iOS)
+            // A new scrolling view first lays out at page one. Wait for its content
+            // size before seeking, and ignore that transient page notification.
+            coordinator.restoring = newDocument && currentPage > 0
+            if coordinator.restoring {
+                Task { @MainActor [weak view, weak coordinator] in
+                    guard let view, let coordinator, coordinator.requestID == request.id else { return }
+                    view.layoutIfNeeded()
+                    view.go(to: page)
+                    if view.displayMode == .singlePageContinuous {
+                        view.layoutIfNeeded()
+                        // PDFKit can align the bottom of a fitted page, clipping its
+                        // heading. Correct only the shortfall measured in view points.
+                        let top = view.convert(page.bounds(for: view.displayBox), from: page).minY
+                        var ancestor = view.documentView?.superview
+                        while let parent = ancestor, parent !== view, top < -1 {
+                            if let scroll = parent as? UIScrollView {
+                                var offset = scroll.contentOffset
+                                offset.y = max(-scroll.adjustedContentInset.top, offset.y + top)
+                                scroll.setContentOffset(offset, animated: false)
+                                break
+                            }
+                            ancestor = parent.superview
+                        }
+                    }
+                    coordinator.restoring = false
+                    coordinator.pageDidChange()
+                }
+                return
+            }
+            #endif
             view.go(to: page)
             // PDFKit may keep the same leading page when jumping within a spread.
             Task { @MainActor in coordinator.pageDidChange() }
@@ -535,6 +580,11 @@ private struct NativePDF {
 extension NativePDF: UIViewRepresentable {
     func makeUIView(context: Context) -> FittedPDFView { make(context.coordinator) }
     func updateUIView(_ view: FittedPDFView, context: Context) { update(view, context.coordinator) }
+    static func dismantleUIView(_ view: FittedPDFView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator)
+        coordinator.changed = nil
+        coordinator.requestID = nil
+    }
 }
 #else
 extension NativePDF: NSViewRepresentable {

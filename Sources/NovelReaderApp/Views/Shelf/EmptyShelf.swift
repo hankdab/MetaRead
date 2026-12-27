@@ -12,7 +12,7 @@ struct EmptyShelf: View {
                     Text("从第一本书开始")
                         .font(.shelfSong(26, relativeTo: .title)).tracking(1.5)
                         .padding(.top, 30)
-                    Text("支持 TXT、EPUB 和 PDF")
+                    Text("支持 TXT、EPUB、PDF 和 CBZ / ZIP 漫画")
                         .font(.shelfSong(16, relativeTo: .body))
                         .foregroundStyle(Color(hex: "#635F58")).padding(.top, 10)
                     Button(action: onImport) {

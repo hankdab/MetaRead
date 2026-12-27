@@ -232,13 +232,14 @@ struct StatusBadge: View {
 
 struct FormatBadge: View {
     var format: BookFormat
-    var body: some View { StatusBadge(title: format.rawValue.uppercased(), color: color) }
+    var body: some View { StatusBadge(title: format == .cbz ? "漫画" : format.rawValue.uppercased(), color: color) }
 
     private var color: Color {
         switch format {
         case .txt:  AppTheme.mutedInk
         case .epub: AppTheme.ink
         case .pdf: .red
+        case .cbz: AppTheme.ink
         case .web:  AppTheme.accent
         }
     }

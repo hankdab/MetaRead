@@ -16,6 +16,7 @@ struct BookDetailView: View {
 
     private var currentChapterTitle: String {
         let book = displayedBook
+        if let page = book.pagePositionTitle { return page }
         guard book.chapters.indices.contains(book.progress.chapterIndex) else {
             return "未开始"
         }
@@ -24,13 +25,14 @@ struct BookDetailView: View {
 
     var body: some View {
         let book = displayedBook
+        let contentsCount = book.format.requiresOriginalFile ? "\(book.chapters.count) 个目录项" : "\(book.chapters.count) 章"
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     BookDetailHeader(book: book)
 
                     HStack(spacing: 12) {
-                        Text("\(book.chapters.count) 章")
+                        Text(book.format == .cbz ? book.fileFormatTitle : contentsCount)
                         Text(book.progress.percentage.formatted(.percent.precision(.fractionLength(0))))
                         Text(book.sourceName)
                     }
@@ -67,7 +69,7 @@ struct BookDetailView: View {
 
                     LazyVStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            SectionTitle(title: "目录", subtitle: "\(book.chapters.count) 章")
+                            SectionTitle(title: "目录", subtitle: contentsCount)
                             if book.novelIdentity != nil {
                                 Button {
                                     refreshing = true
@@ -201,7 +203,9 @@ struct CacheManagementPanel: View {
             }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("这会移除本地缓存文件，书架记录会保留。")
+            Text(book.format.requiresOriginalFile
+                 ? "清除后将无法阅读这本书，需要重新导入原文件。书架记录会保留。"
+                 : "这会移除本地缓存文件，书架记录会保留。")
         }
     }
 
@@ -216,7 +220,8 @@ struct CacheManagementPanel: View {
     }
 
     private var downloadedChapterText: String {
-        "\(book.chapters.filter(\.isDownloaded).count)/\(book.chapters.count) 章"
+        if book.format.requiresOriginalFile { return book.isFullyAvailableOffline ? "已离线" : "缺少原文件" }
+        return "\(book.chapters.filter(\.isDownloaded).count)/\(book.chapters.count) 章"
     }
 
     private var followingCacheableCount: Int {

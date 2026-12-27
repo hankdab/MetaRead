@@ -882,7 +882,7 @@ struct NASFileList: View {
                 EmptyStateView(
                     systemImage: "folder",
                     title: "目录为空",
-                    subtitle: "刷新目录，或在 NAS 上放入 TXT、EPUB 或 PDF 文件。"
+                    subtitle: "刷新目录，或在 NAS 上放入 TXT、EPUB、PDF 或 CBZ / ZIP 漫画。"
                 )
                 .frame(minHeight: 320)
             }
@@ -908,10 +908,15 @@ struct NASItemRow: View {
     var importAction: () -> Void
     var deleteAction: () -> Void
 
+    private var fileIcon: String {
+        if item.isDirectory { return "folder.fill" }
+        return BookFormat.localFileFormat(for: item.url) == .cbz ? "photo.stack.fill" : "doc.text.fill"
+    }
+
     var body: some View {
         PremiumCard {
             HStack(spacing: 12) {
-                PremiumIcon(systemName: item.isDirectory ? "folder.fill" : "doc.text.fill", tint: item.isDirectory ? AppTheme.accent : AppTheme.mutedInk)
+                PremiumIcon(systemName: fileIcon, tint: item.isDirectory ? AppTheme.accent : AppTheme.mutedInk)
 
                 VStack(alignment: .leading, spacing: 4) {
                     Text(item.name)
@@ -974,7 +979,12 @@ struct NASItemRow: View {
         if item.isDirectory {
             return item.url.absoluteString
         }
-        let sizeText = item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "未知大小"
+        let size = item.size.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "未知大小"
+        let sizeText = switch item.url.pathExtension.lowercased() {
+        case "cbz": "CBZ 漫画 · \(size)"
+        case "zip": "ZIP 压缩包 · \(size)"
+        default: size
+        }
         if let modifiedAt = item.modifiedAt {
             return "\(sizeText) · \(modifiedAt.formatted(date: .abbreviated, time: .shortened))"
         }

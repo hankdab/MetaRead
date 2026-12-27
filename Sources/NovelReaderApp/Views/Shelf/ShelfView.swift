@@ -5,12 +5,19 @@ struct ShelfView: View {
     @EnvironmentObject private var store: AppStore
     @AppStorage("YuanYue.shelf.selectedBook") private var selectedBookID = ""
     @State private var searchText = ""
+    @State private var statusFilter: ReadingStatus?
     @State private var showSearch = false
     @State private var isImporterPresented = false
     @State private var detailBook: Book?
     @State private var readerBook: Book?
     @State private var deleteCandidate: Book?
     @State private var importError: String?
+    @State private var isImportingComic = false
+
+    private static let importTypes: [UTType] = [
+        .pdf, .plainText, UTType(filenameExtension: "epub") ?? .data, .zip,
+        UTType(filenameExtension: "cbz") ?? UTType(importedAs: "com.cyberzen.reader.cbz", conformingTo: .zip)
+    ]
 
     private var filteredBooks: [Book] {
         guard !searchText.isEmpty else { return store.books }
@@ -55,18 +62,34 @@ struct ShelfView: View {
             Button("重新选择") { importError = nil; isImporterPresented = true }
             Button("取消", role: .cancel) { importError = nil }
         } message: { Text(importError ?? "") }
-        .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: [.pdf, .plainText, UTType(filenameExtension: "epub") ?? .data]) { result in
+        .disabled(isImportingComic)
+        .overlay {
+            if isImportingComic {
+                ProgressView("正在导入漫画…")
+                    .padding(20)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .fileImporter(isPresented: $isImporterPresented, allowedContentTypes: Self.importTypes) { result in
             do {
                 let url = try result.get()
-                let scoped = url.startAccessingSecurityScopedResource()
-                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                importError = store.importLocalFile(url)
+                isImportingComic = BookFormat.localFileFormat(for: url) == .cbz
+                Task { @MainActor in
+                    defer { isImportingComic = false }
+                    importError = await store.importSelectedFile(url)
+                }
             } catch CocoaError.userCancelled { return }
             catch { importError = error.localizedDescription }
         }
         .onAppear { restoreSelection() }
         .onChange(of: store.isLibraryLoading) { _, _ in restoreSelection() }
         .onChange(of: store.books.map(\.id)) { _, _ in restoreSelection() }
+        .onChange(of: store.selectedBook?.id) { _, _ in
+            guard let book = store.selectedBook else { return }
+            searchText = ""
+            statusFilter = ShelfIndex.filterAfterImport(statusFilter, book: book)
+            selectedBookID = book.id.uuidString
+        }
     }
 
     private func readerBinding(inline: Bool) -> Binding<Book?> {
@@ -118,7 +141,7 @@ struct ShelfView: View {
                     Button("清除搜索") { searchText = "" }.frame(minHeight: 44)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                SpineShelf(books: filteredBooks, selectedID: $selectedBookID,
+                SpineShelf(books: filteredBooks, selectedID: $selectedBookID, status: $statusFilter,
                            read: openReader, details: { detailBook = $0 }, delete: { deleteCandidate = $0 })
             }
         }
@@ -216,6 +239,10 @@ struct ShelfViewport: Equatable {
 }
 
 enum ShelfIndex {
+    static func filterAfterImport(_ status: ReadingStatus?, book: Book) -> ReadingStatus? {
+        status == book.status ? status : nil
+    }
+
     static func wrapped(_ index: Int, count: Int) -> Int {
         guard count > 0 else { return 0 }
         return (index % count + count) % count
@@ -239,8 +266,15 @@ enum ShelfIndex {
 }
 
 extension Book {
+    var pagePositionTitle: String? {
+        guard format.requiresOriginalFile, progress.scrollOffset.isFinite,
+              let page = Int(exactly: max(0, progress.scrollOffset.rounded(.down))),
+              page < Int.max else { return nil }
+        return "第 \(page + 1) 页"
+    }
+
     var isFullyAvailableOffline: Bool {
-        if format == .pdf {
+        if format.requiresOriginalFile {
             guard let url = resolvedLocalURL else { return false }
             return FileManager.default.fileExists(atPath: url.path)
         }

@@ -79,10 +79,10 @@ struct SpineShelf: View {
 
     let books: [Book]
     @Binding var selectedID: String
+    @Binding var status: ReadingStatus?
     let read: (Book) -> Void
     let details: (Book) -> Void
     let delete: (Book) -> Void
-    @State private var status: ReadingStatus?
     @State private var showSynopsis = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .body) private var preferredDetailsHeight: CGFloat = 256
@@ -191,7 +191,7 @@ struct SpineShelf: View {
                     .lineLimit(2).minimumScaleFactor(0.66)
                     .multilineTextAlignment(.center)
                     .accessibilityValue("第 \(index + 1) 本，共 \(books.count) 本")
-                Text([book.author, book.format.rawValue.uppercased()].filter { !$0.isEmpty }.joined(separator: "   ·   "))
+                Text([book.author, book.fileFormatTitle].filter { !$0.isEmpty }.joined(separator: "   ·   "))
                     .font(.shelfSong(15, relativeTo: .subheadline)).lineLimit(1).foregroundStyle(Self.cobalt)
             }.frame(maxWidth: .infinity)
             arrow(1, index: index, books: books)
@@ -217,8 +217,8 @@ struct SpineShelf: View {
         let synopsis = ShelfSynopsis(book.summary)
         let progress = ShelfProgressIcon.fraction(book.progress.percentage, status: book.status)
         let percent = progress.formatted(.percent.precision(.fractionLength(0)))
-        let chapter = book.chapters.indices.contains(book.progress.chapterIndex)
-            ? book.chapters[book.progress.chapterIndex].title : book.status.title
+        let chapter = book.pagePositionTitle ?? (book.chapters.indices.contains(book.progress.chapterIndex)
+            ? book.chapters[book.progress.chapterIndex].title : book.status.title)
         return VStack(spacing: spacious ? 18 : 12) {
             HStack(spacing: 8) {
                 if !chapter.isEmpty {

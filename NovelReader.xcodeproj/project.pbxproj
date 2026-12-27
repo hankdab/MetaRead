@@ -82,6 +82,7 @@
 		8590B886AD8B7BABB69319F2 /* PDFBilingualText.swift in Sources */ = {isa = PBXBuildFile; fileRef = DFB09EB17F146C1D1580E23D /* PDFBilingualText.swift */; };
 		85EC858A95722C1B3D6477FA /* LXGWWenKaiLite-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 0555CE5B5D54A213D088117E /* LXGWWenKaiLite-Regular.ttf */; };
 		867CD52EEECB29A7D309C570 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A98E80C2EC6F81D28DD6D24 /* RootView.swift */; };
+		878F22AEE776601AB299816E /* ComicReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D848CE491144AED79510EE9 /* ComicReaderView.swift */; };
 		8A80A7AF6C8DE24E0E77F46D /* ReaderStylePanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71A5A14BFEE189F514D1FEA3 /* ReaderStylePanel.swift */; };
 		8AC2AFC05AF003E1EE4F2BB4 /* AppStore+ImportAndCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = CEB10CF20A5AB83BDB552750 /* AppStore+ImportAndCache.swift */; };
 		8EFB937F30D222BB78E75223 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 4DB6DBAFCC8303EE47ABBF2A /* Security.framework */; };
@@ -106,6 +107,7 @@
 		AD5B50BEB04249896A4B97AF /* README.md in Resources */ = {isa = PBXBuildFile; fileRef = A294E74F3938BB0DB8E06D88 /* README.md */; };
 		AEA1C7040786418C118A52A7 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = 900CDF998F5538CAD9E92864 /* Models.swift */; };
 		AEC6794FA766F5167DC28E64 /* TVRootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55A042CD559F87B6F9552AEF /* TVRootView.swift */; };
+		B1EDA235228E72CD0F55684E /* ComicReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D848CE491144AED79510EE9 /* ComicReaderView.swift */; };
 		B203F35832A921E5C0311405 /* CloudSyncService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32B69ED5EB0F047AE26F8512 /* CloudSyncService.swift */; };
 		B25C8BC86841BD548950D37F /* ReaderServerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EDC3CF154F624A684452060 /* ReaderServerClient.swift */; };
 		B8F4D34B4727FCFB412092BD /* SampleText.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BBDE8870A62A8051B8AF128 /* SampleText.swift */; };
@@ -187,6 +189,7 @@
 		690DBF36336317FDB00582AA /* PDFReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReaderView.swift; sourceTree = "<group>"; };
 		6967413955F31BA05019A03C /* DiscoverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoverView.swift; sourceTree = "<group>"; };
 		6BBDE8870A62A8051B8AF128 /* SampleText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleText.swift; sourceTree = "<group>"; };
+		6D848CE491144AED79510EE9 /* ComicReaderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicReaderView.swift; sourceTree = "<group>"; };
 		71A5A14BFEE189F514D1FEA3 /* ReaderStylePanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderStylePanel.swift; sourceTree = "<group>"; };
 		7307C2C8630877690E04C03C /* JavaScriptCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = JavaScriptCore.framework; path = System/Library/Frameworks/JavaScriptCore.framework; sourceTree = SDKROOT; };
 		7B8B1644F00AB1EFA3B92651 /* Components.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Components.swift; sourceTree = "<group>"; };
@@ -311,6 +314,7 @@
 		635F9BADE2D7CDE4A0AFF25E /* Reader */ = {
 			isa = PBXGroup;
 			children = (
+				6D848CE491144AED79510EE9 /* ComicReaderView.swift */,
 				576DB688EDB9E6DD42618376 /* LookupPresentation.swift */,
 				AED261AE1D4B3B15140EFC21 /* NativeReaderViews.swift */,
 				67C3E7DC770F75549CB4EECC /* PDFBilingualSession.swift */,
@@ -638,6 +642,7 @@
 				77895E74744869E4BF504A1F /* BookDetailView.swift in Sources */,
 				1678BEEC6B4ECC7E566C765D /* BuiltInBookSources.swift in Sources */,
 				B203F35832A921E5C0311405 /* CloudSyncService.swift in Sources */,
+				B1EDA235228E72CD0F55684E /* ComicReaderView.swift in Sources */,
 				C26AA1FBBAD2BE73265661EF /* Components.swift in Sources */,
 				833E3DA2E5A6431D6183F3BA /* CoverBindingArtwork.swift in Sources */,
 				4C50CD7839F5DE24120D5E20 /* CredentialStore.swift in Sources */,
@@ -710,6 +715,7 @@
 				DD684C2AE0FDA41D70CCB7E7 /* BookDetailView.swift in Sources */,
 				0A0265BEF6A3E39E5D638BFB /* BuiltInBookSources.swift in Sources */,
 				55769A75C6A9C9C0AD9B1D85 /* CloudSyncService.swift in Sources */,
+				878F22AEE776601AB299816E /* ComicReaderView.swift in Sources */,
 				9221F2ED53D2033509879977 /* Components.swift in Sources */,
 				54C58DECE37A2AEED5ED4327 /* CoverBindingArtwork.swift in Sources */,
 				E701AFE3DE717847EA28AEEF /* CredentialStore.swift in Sources */,
@@ -847,7 +853,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026.12.28;
+				CURRENT_PROJECT_VERSION = 2026.12.31;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -861,7 +867,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.2.2;
+				MARKETING_VERSION = 0.2.3;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -938,7 +944,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 2026.12.28;
+				CURRENT_PROJECT_VERSION = 2026.12.31;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -958,7 +964,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.2.2;
+				MARKETING_VERSION = 0.2.3;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;

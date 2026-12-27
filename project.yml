@@ -9,8 +9,8 @@ settings:
   base:
     SWIFT_VERSION: "6.0"
     SWIFT_COMPILATION_MODE: singlefile
-    CURRENT_PROJECT_VERSION: "2026.12.28"
-    MARKETING_VERSION: "0.2.2"
+    CURRENT_PROJECT_VERSION: "2026.12.31"
+    MARKETING_VERSION: "0.2.3"
 targets:
   NovelReader-iOS:
     type: application
@@ -64,6 +64,22 @@ targets:
               - public.plain-text
               - org.idpf.epub-container
               - com.adobe.pdf
+          - CFBundleTypeName: Comic archives
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.cyberzen.reader.cbz
+              - public.zip-archive
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.cyberzen.reader.cbz
+            UTTypeDescription: Comic Book Archive
+            UTTypeConformsTo:
+              - public.zip-archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - cbz
+              public.mime-type:
+                - application/vnd.comicbook+zip
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cyberzen.reader
@@ -111,6 +127,22 @@ targets:
               - public.plain-text
               - org.idpf.epub-container
               - com.adobe.pdf
+          - CFBundleTypeName: Comic archives
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes:
+              - com.cyberzen.reader.cbz
+              - public.zip-archive
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.cyberzen.reader.cbz
+            UTTypeDescription: Comic Book Archive
+            UTTypeConformsTo:
+              - public.zip-archive
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - cbz
+              public.mime-type:
+                - application/vnd.comicbook+zip
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cyberzen.reader.macos

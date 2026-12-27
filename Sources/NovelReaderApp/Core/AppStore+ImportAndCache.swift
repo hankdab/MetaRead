@@ -16,42 +16,69 @@ extension AppStore {
         save()
     }
 
-    func buildImportedBook(from url: URL, defaultAuthor: String, sourceName: String) throws -> Book {
+    nonisolated func buildImportedBook(from url: URL, defaultAuthor: String, sourceName: String) throws -> Book {
         let title = url.deletingPathExtension().lastPathComponent
-        switch url.pathExtension.lowercased() {
-        case "txt":
+        switch BookFormat.localFileFormat(for: url) {
+        case .txt:
             guard let text = TextDecoder().decode(try Data(contentsOf: url)) else { throw AppServiceError.invalidResponse }
             var book = PlainTextBookParser().parse(title: title, author: defaultAuthor, text: text)
             book.localURL = url
             book.sourceName = sourceName
             return book
-        case "epub":
+        case .epub:
             let parser = EPUBBookParser()
             return (try? parser.parse(url: url, author: defaultAuthor, sourceName: sourceName))
                 ?? parser.parsePlaceholder(title: title, author: defaultAuthor, sourceName: sourceName, localURL: url)
-        case "pdf":
+        case .pdf:
             return try PDFBookParser().parse(url: url, author: defaultAuthor, sourceName: sourceName)
-        default:
+        case .cbz:
+            return try ComicBookParser().parse(url: url, author: defaultAuthor, sourceName: sourceName)
+        case .web, nil:
             throw AppServiceError.unsupportedFileType(url.pathExtension)
         }
     }
 
+    private nonisolated func parseImportCopy(_ copy: URL, author: String, sourceName: String) throws -> Book {
+        do {
+            return try buildImportedBook(from: copy, defaultAuthor: author, sourceName: sourceName)
+        } catch {
+            cache.discardFailedImport(copy)
+            throw error
+        }
+    }
+
+    private nonisolated func readLocalFile(_ url: URL) throws -> Book {
+        try parseImportCopy(cache.copyLocalFile(url), author: "本地文件", sourceName: "本地")
+    }
+
+    /// The file provider must stay accessible until the copy and cover generation finish.
+    func importSelectedFile(_ url: URL) async -> String? {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard BookFormat.localFileFormat(for: url) == .cbz else { return importLocalFile(url) }
+        let result = await Task.detached(priority: .userInitiated) { try self.readLocalFile(url) }.result
+        return finishImport(result)
+    }
+
     @discardableResult
     func importLocalFile(_ url: URL) -> String? {
-        do {
-            let cachedURL = try cache.copyLocalFile(url)
-            let book = try buildImportedBook(from: cachedURL, defaultAuthor: "本地文件", sourceName: "本地")
+        finishImport(Result { try readLocalFile(url) })
+    }
+
+    private func finishImport(_ result: Result<Book, Error>) -> String? {
+        switch result {
+        case .success(let book):
             if isLibraryLoading {
                 pendingFileImports.append(book)
                 return nil
             }
             books.insert(book, at: 0)
             selectedBook = book
-            activityMessage = "已导入 \(book.format.rawValue.uppercased())：\(book.title)"
+            activityMessage = "已导入 \(book.fileFormatTitle)：\(book.title)"
             save()
             Task { try? await flushScheduledSave() }
             return nil
-        } catch {
+        case .failure(let error):
             activityMessage = "导入失败：\(error.localizedDescription)"
             return error.localizedDescription
         }
@@ -203,6 +230,10 @@ extension AppStore {
 
     func importNASItem(_ item: NASItem, from connection: NASConnection) async {
         guard !item.isDirectory else { return }
+        guard BookFormat.localFileFormat(for: item.url) != nil else {
+            activityMessage = "请选择 TXT、EPUB、PDF、CBZ 或图片 ZIP 文件。"
+            return
+        }
         let taskID = UUID()
         downloads.insert(
             DownloadTaskItem(
@@ -224,11 +255,19 @@ extension AppStore {
 
         do {
             let cachedURL = try await webDAVClient.downloadFile(connection: connection, item: item, cache: cache)
-            let book = try buildImportedBook(from: cachedURL, defaultAuthor: "NAS", sourceName: connection.name)
+            let book = try await Task.detached(priority: .userInitiated) { [name = connection.name] in
+                try self.parseImportCopy(cachedURL, author: "NAS", sourceName: name)
+            }.value
             books.insert(book, at: 0)
-            markDownload(taskID, state: .finished, progress: 1, message: "已导入 \(book.format.rawValue.uppercased())")
+            selectedBook = book
+            if let index = downloads.firstIndex(where: { $0.id == taskID }) {
+                downloads[index].bookID = book.id
+            }
+            activityMessage = "已导入 \(book.fileFormatTitle)：\(book.title)"
+            markDownload(taskID, state: .finished, progress: 1, message: "已导入 \(book.fileFormatTitle)")
             save()
         } catch {
+            activityMessage = "导入失败：\(error.localizedDescription)"
             markDownload(taskID, state: .failed, progress: 0, message: error.localizedDescription)
         }
     }

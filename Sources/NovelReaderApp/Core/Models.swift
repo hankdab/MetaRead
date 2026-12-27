@@ -21,7 +21,20 @@ enum BookFormat: String, Codable, CaseIterable, Sendable {
     case txt
     case epub
     case pdf
+    case cbz
     case web
+
+    static func localFileFormat(for url: URL) -> Self? {
+        switch url.pathExtension.lowercased() {
+        case "txt": .txt
+        case "epub": .epub
+        case "pdf": .pdf
+        case "cbz", "zip": .cbz
+        default: nil
+        }
+    }
+
+    var requiresOriginalFile: Bool { self == .pdf || self == .cbz }
 }
 
 struct Book: Identifiable, Codable, Hashable, Sendable {
@@ -41,6 +54,7 @@ struct Book: Identifiable, Codable, Hashable, Sendable {
     var remoteBookURLString: String?
     var isReaderServerBacked: Bool?
     var novelIdentity: NovelIdentity?
+    var comicReading: ComicReading?
     var status: ReadingStatus
     var progress: ReadingProgress
     var chapters: [Chapter]
@@ -49,6 +63,13 @@ struct Book: Identifiable, Codable, Hashable, Sendable {
 
     var resolvedLocalURL: URL? { LibraryCache.resolve(localURL) }
     var resolvedCoverImageURL: URL? { LibraryCache.resolve(coverImageURL) }
+
+    var fileFormatTitle: String {
+        if format == .cbz {
+            return localURL?.pathExtension.lowercased() == "zip" ? "ZIP 漫画" : "CBZ 漫画"
+        }
+        return format.rawValue.uppercased()
+    }
 
     init(
         id: UUID = UUID(),
@@ -115,6 +136,13 @@ struct Chapter: Identifiable, Codable, Hashable, Sendable {
         self.localText = localText
         self.isDownloaded = isDownloaded
     }
+}
+
+/// The direction and layout belong to the volume, independent of text and PDF settings.
+struct ComicReading: Codable, Hashable, Sendable {
+    var mode: ReaderReadingMode = .paged
+    var rightToLeft = false
+    var doublePage = true
 }
 
 struct ReadingProgress: Codable, Hashable, Sendable {

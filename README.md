@@ -30,7 +30,7 @@
 
 | 平台 | 功能与构建入口 |
 | --- | --- |
-| iPhone、iPhone Duo、iPad、Mac | 原生 SwiftUI，支持 TXT、EPUB、PDF、本地书库、[阅读服务器](https://github.com/hectorqin/reader)、[go-novel-dl](https://github.com/guohuiyuan/go-novel-dl)、WebDAV 和书源搜索。[编译说明](#安装与运行) |
+| iPhone、iPhone Duo、iPad、Mac | 原生 SwiftUI，支持 TXT、EPUB、PDF、CBZ 和图片 ZIP、本地书库、[阅读服务器](https://github.com/hectorqin/reader)、[go-novel-dl](https://github.com/guohuiyuan/go-novel-dl)、WebDAV 和书源搜索。[编译说明](#安装与运行) |
 | Apple TV | [tvOS 阅读服务器客户端](./Sources/NovelReaderTVApp) |
 | Android 手机 | [Android 工程](./Android/YuanYueAndroid/README.md)，支持本地 TXT、EPUB 和独立的阅读服务器页面 |
 | HarmonyOS 手机 | [鸿蒙工程](./HarmonyOS/YuanYueHarmony/README.md)，与 Android 共用[离线书架与阅读器](./MobileReader/README.md) |
@@ -52,7 +52,26 @@
 
 当前主分支为 iPhone、iPad、Mac、Android 和鸿蒙统一了红日与翻页图标。书架里的黑白进度图标保持不变。Mac 版可在同一窗口中并排查看书架和正文。[查看 Mac 设置截图](./docs/screenshots/v0.2.2/mac/03-Settings.png)
 
-普通 Mac 版沿用旧书库。Mac App Store 版有独立沙盒，首次迁入时请先退出旧版，再进入「设置 → 备份 → 从旧版 Mac 迁入图书」。选择 `~/Library/Application Support/NovelReaderApp` 文件夹。迁入只追加未重复的本地 TXT、EPUB、PDF 和阅读进度。缺少原件的 PDF 会跳过。网络书、服务连接、密钥和自定义字体需另行添加。旧库不会被改写。
+普通 Mac 版沿用旧书库。Mac App Store 版有独立沙盒，首次迁入时请先退出旧版，再进入「设置 → 备份 → 从旧版 Mac 迁入图书」。选择 `~/Library/Application Support/NovelReaderApp` 文件夹。迁入只追加未重复的本地 TXT、EPUB、PDF、漫画和阅读进度。缺少原件的 PDF 和漫画会跳过。网络书、服务连接、密钥和自定义字体需另行添加。旧库不会被改写。
+
+### 日漫与条漫（Apple 开发版）
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.3/duo.png" width="32%" alt="元阅在 Duo 外屏显示完整漫画页" />
+  <img src="docs/screenshots/v0.2.3/spread.png" width="62%" alt="右起双页，第 2 页在右，第 3 页在左" />
+</p>
+
+<p align="center"><em>原创样书《纸船过海》，Duo 外屏与 iPad 模拟器截图。</em></p>
+
+漫画和 PDF 在 Duo 外屏阅读时隐藏系统侧栏，按全宽居中排版。点画面中央可呼出工具，工具浮在页面上，收起时不会改变版面。
+
+在书架点右上角的「＋」，选择本地 CBZ 或图片 ZIP。也可从 WebDAV 书库导入。保留原压缩包即可，无需先解压。按文件夹和文件名中的数字排页，例如 1、2、10。第一张图用作封面。
+
+- **日漫**　点画面中间唤出工具，点「左起」切成「右起」。右起时向右滑到下一页，向左滑返回。宽屏下封面单独显示，后续双页按阅读方向排列，也可点「单页」。双击或捏合放大，拖动查看细节，再双击复原。
+- **条漫**　点「滚动」后连续上下滑动。首张图的高度超过宽度的 2.6 倍时，首次打开默认使用滚动模式。点「翻页」可切回。每本书分别保留模式、翻页方向和双页偏好，滚动时还会记住长图内的位置。
+- **跳页**　点「目录」查看缩略图，或者用「进度」跳到指定页。Mac 翻页模式可用方向键和触控板。
+
+支持 JPEG、PNG、WebP、HEIC、HEIF、GIF（首帧）和 BMP。单张图片文件最大 32 MiB、最多 6400 万像素，超长图可切段后按序打包。请使用未加密且不分卷的普通 ZIP。暂不支持 ZIP64、CBR 和 RAR。
 
 ### PDF 双语对照（开发版）
 
@@ -118,7 +137,7 @@
 ### 书架管理
 - 连接 [阅读（Legado）服务器](https://github.com/hectorqin/reader) 自动同步书架
 - 通过设置配置服务器地址，启动不强制等待网络连接
-- 本地 TXT / EPUB / PDF 文件导入与目录解析
+- 本地 TXT / EPUB / PDF / CBZ / 图片 ZIP 文件导入与目录解析
 - 书籍格式/状态标签、阅读进度追踪
 
 ### 书源与发现
@@ -177,7 +196,8 @@ cd MetaRead
 swift build
 swift test
 
-# 或打开 Xcode 工程
+# 用 XcodeGen 同步新文件后打开 Xcode 工程
+bash scripts/generate-xcode.sh
 open NovelReader.xcodeproj
 ```
 

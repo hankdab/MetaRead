@@ -1,8 +1,19 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import NovelReaderApp
 
 final class ReaderPaginationAndLayoutTests: XCTestCase {
+    func testImageAndPDFReadersReclaimOnlySideStatusSpace() {
+        let side = EdgeInsets(top: 0, leading: 0, bottom: 24, trailing: 84)
+        XCTAssertTrue(ReaderViewportLayout.hasSideStatusArea(size: .init(width: 382, height: 654), insets: side))
+        XCTAssertTrue(ReaderViewportLayout.hasSideStatusArea(size: .init(width: 951, height: 669), insets: side))
+        XCTAssertFalse(ReaderViewportLayout.hasSideStatusArea(size: .init(width: 760, height: 360), insets: side))
+        let camera = EdgeInsets(top: 0, leading: 56, bottom: 16, trailing: 56)
+        XCTAssertFalse(ReaderViewportLayout.hasSideStatusArea(size: .init(width: 760, height: 669), insets: camera))
+        XCTAssertFalse(ReaderViewportLayout.hasSideStatusArea(size: .init(width: 390, height: 844), insets: .init()))
+    }
+
     func testDuoSystemRailRefitIsNotUserZoom() {
         XCTAssertTrue(PDFPageTurn.isFitted(scale: 1.09135, estimated: 1.03589, applied: 1.09135))
         XCTAssertFalse(PDFPageTurn.isFitted(scale: 1.18, estimated: 1.03589, applied: 1.09135))

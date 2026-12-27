@@ -60,14 +60,36 @@ struct ReaderView: View {
 
     var body: some View {
         #if os(iOS)
-        readerBody.modifier(LookupPresenter(dark: ["#161719", "#1B1D1F"].contains(store.readerTheme.backgroundHex.uppercased())))
+        Group {
+            if displayedBook.format.requiresOriginalFile {
+                // Measure before laying out either renderer. Extending the background alone
+                // leaves the page fitted to the narrower space beside Duo's status column.
+                GeometryReader { viewport in
+                    let extend = ReaderViewportLayout.hasSideStatusArea(
+                        size: viewport.size, insets: viewport.safeAreaInsets
+                    )
+                    readerBody
+                        .ignoresSafeArea(.container, edges: extend ? .trailing : [])
+                }
+                .statusBarHidden(true)
+                .persistentSystemOverlays(.hidden)
+            } else {
+                readerBody
+            }
+        }
+        .modifier(LookupPresenter(dark: ["#161719", "#1B1D1F"].contains(store.readerTheme.backgroundHex.uppercased())))
         #else
         readerBody
         #endif
     }
 
     @ViewBuilder private var readerBody: some View {
-        if displayedBook.format == .pdf {
+        if displayedBook.format == .cbz {
+            ComicReaderView(book: displayedBook, initialChapterIndex: requestedChapter) {
+                if let onClose { onClose() } else { dismiss() }
+            }
+            .id(displayedBook.id)
+        } else if displayedBook.format == .pdf {
             PDFReaderView(book: displayedBook, initialChapterIndex: requestedChapter) {
                 if let onClose { onClose() } else { dismiss() }
             }

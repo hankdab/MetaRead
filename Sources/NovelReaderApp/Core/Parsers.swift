@@ -1,7 +1,10 @@
 import Compression
 import Foundation
 import CryptoKit
+import ImageIO
 import PDFKit
+import UniformTypeIdentifiers
+import func zlib.crc32
 
 struct TextDecoder {
     func decode(_ data: Data) -> String? {
@@ -123,6 +126,132 @@ struct PDFBookParser {
                     coverSymbol: "doc.richtext", coverImageURL: cover, format: .pdf, sourceName: sourceName,
                     localURL: url, status: .unread, progress: .init(chapterIndex: 0, scrollOffset: 0, percentage: 0),
                     chapters: chapters, addedAt: .now, updatedAt: .now)
+    }
+}
+
+private enum ComicError: LocalizedError {
+    case invalidArchive, noPages, unsupported, invalidPage, tooLarge
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidArchive: "漫画压缩包无法读取，请检查文件是否完整，或重新打包为普通 ZIP。"
+        case .noPages: "未找到漫画图片，请选择包含 JPG、PNG 或 WebP 等图片的 CBZ 或 ZIP。"
+        case .unsupported: "暂不支持加密或特殊压缩的漫画，请改用未加密的普通 ZIP。"
+        case .invalidPage: "漫画页损坏或格式不受支持，请检查原始图片。"
+        case .tooLarge: "漫画页过大，请缩小图片或将长图分段后重新打包。"
+        }
+    }
+}
+
+/// Index the ZIP without extracting members to disk. Decode only the displayed pages.
+struct ComicArchive: Sendable {
+    private let archive: ZIPArchive
+    private let pages: [String]
+    var pageCount: Int { pages.count }
+
+    init(url: URL) throws {
+        guard url.isFileURL else { throw ComicError.invalidArchive }
+        do { archive = try ZIPArchive(url: url) }
+        catch { throw ComicError.invalidArchive }
+        let extensions: Set<String> = ["jpeg", "jpg", "png", "webp", "gif", "heic", "heif", "bmp"]
+        let files = archive.entries.keys.filter { name in
+            guard !name.hasPrefix("/"), !name.hasSuffix("/"), !name.contains("\\"),
+                  !name.contains(":"), !name.contains("\0"),
+                  extensions.contains((name as NSString).pathExtension.lowercased()) else { return false }
+            return name.split(separator: "/").allSatisfy {
+                !$0.hasPrefix(".") && $0 != "__MACOSX" && $0 != "Thumbs.db"
+            }
+        }
+        guard !files.isEmpty else { throw ComicError.noPages }
+        for name in files {
+            guard let entry = archive.entries[name], entry.flags & 1 == 0,
+                  entry.method == 0 || entry.method == 8 else { throw ComicError.unsupported }
+        }
+        // A fixed locale preserves page numbers when devices use different system languages.
+        let locale = Locale(identifier: "en_US_POSIX")
+        pages = files.sorted { lhs, rhs in
+            let a = (lhs as NSString).deletingLastPathComponent
+            let b = (rhs as NSString).deletingLastPathComponent
+            let options: String.CompareOptions = [.numeric, .caseInsensitive, .forcedOrdering]
+            return (a == b ? lhs.compare(rhs, options: options, locale: locale)
+                           : a.compare(b, options: options, locale: locale)) == .orderedAscending
+        }
+    }
+
+    fileprivate var chapters: [Chapter] {
+        var result: [Chapter] = []
+        var start = 0
+        while start < pages.count {
+            let folder = (pages[start] as NSString).deletingLastPathComponent
+            var end = start + 1
+            while end < pages.count, end - start < 20,
+                  (pages[end] as NSString).deletingLastPathComponent == folder { end += 1 }
+            let range = end == start + 1 ? "第 \(end) 页" : "第 \(start + 1)–\(end) 页"
+            let title = folder.isEmpty ? range : "\((folder as NSString).lastPathComponent) · \(range)"
+            result.append(Chapter(index: result.count, remoteIndex: start, title: title,
+                                  url: nil, localText: "", isDownloaded: true))
+            start = end
+        }
+        return result
+    }
+
+    private func source(at index: Int) throws -> (CGImageSource, CGSize) {
+        guard pages.indices.contains(index), let entry = archive.entries[pages[index]] else {
+            throw ComicError.invalidPage
+        }
+        guard max(entry.compressedSize, entry.uncompressedSize) <= 32 * 1024 * 1024 else {
+            throw ComicError.tooLarge
+        }
+        let options = [kCGImageSourceShouldCache: false] as CFDictionary
+        let allowed: [UTType] = [.jpeg, .png, .webP, .gif, .heic, .heif, .bmp]
+        guard let bytes = try? archive.dataFile(named: pages[index]),
+              let source = CGImageSourceCreateWithData(bytes as CFData, options),
+              let type = CGImageSourceGetType(source), allowed.contains(where: { $0.identifier == type as String }),
+              let metadata = CGImageSourceCopyPropertiesAtIndex(source, 0, options) as? [CFString: Any],
+              let width = metadata[kCGImagePropertyPixelWidth] as? Int,
+              let height = metadata[kCGImagePropertyPixelHeight] as? Int,
+              width > 0, height > 0 else { throw ComicError.invalidPage }
+        guard max(width, height) <= 65_535, width * height <= 64_000_000 else {
+            throw ComicError.tooLarge
+        }
+        let orientation = metadata[kCGImagePropertyOrientation] as? Int ?? 1
+        let rotated = (5...8).contains(orientation)
+        return (source, CGSize(width: rotated ? height : width, height: rotated ? width : height))
+    }
+
+    func pageSize(at index: Int) throws -> CGSize { try source(at: index).1 }
+
+    func image(at index: Int, maxPixelSize: Int) throws -> CGImage {
+        let (source, size) = try source(at: index)
+        let edge = max(size.width, size.height)
+        let pixelScale = min(1, sqrt(12_000_000 / (size.width * size.height)))
+        let limit = max(1, min(16_384, maxPixelSize, Int(edge * pixelScale)))
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceThumbnailMaxPixelSize: limit
+        ] as CFDictionary) else { throw ComicError.invalidPage }
+        return image
+    }
+}
+
+struct ComicBookParser {
+    func parse(url: URL, author: String, sourceName: String) throws -> Book {
+        let comic = try ComicArchive(url: url)
+        let image = try comic.image(at: 0, maxPixelSize: 600)
+        let data = NSMutableData()
+        guard let output = CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 1, nil)
+        else { throw ComicError.invalidPage }
+        CGImageDestinationAddImage(output, image, nil)
+        guard CGImageDestinationFinalize(output) else { throw ComicError.invalidPage }
+        let cover = EPUBCoverCache().directory.appending(path: UUID().uuidString + ".png")
+        try (data as Data).write(to: cover, options: .atomic)
+        return Book(title: url.deletingPathExtension().lastPathComponent, author: author,
+                    summary: "共 \(comic.pageCount) 页 · 漫画", coverSymbol: "photo.on.rectangle.angled",
+                    coverImageURL: cover, format: .cbz, sourceName: sourceName, localURL: url,
+                    status: .unread, progress: .init(chapterIndex: 0, scrollOffset: 0, percentage: 0),
+                    chapters: comic.chapters, addedAt: .now, updatedAt: .now)
     }
 }
 
@@ -380,12 +509,12 @@ struct EPUBMediaCache {
     }
 }
 
-struct ZIPArchive {
+struct ZIPArchive: Sendable {
     private let data: Data
-    private let entries: [String: ZIPEntry]
+    fileprivate let entries: [String: ZIPEntry]
 
     init(url: URL) throws {
-        data = try Data(contentsOf: url)
+        data = try Data(contentsOf: url, options: .mappedIfSafe)
         entries = try ZIPArchive.readEntries(from: data)
     }
 
@@ -408,16 +537,25 @@ struct ZIPArchive {
     }
 
     private static func readEntries(from data: Data) throws -> [String: ZIPEntry] {
-        guard let eocdOffset = data.lastRange(of: Data([0x50, 0x4b, 0x05, 0x06]))?.lowerBound else {
+        // ZIP32 puts the directory footer within the final 22 + 65,535 bytes.
+        let tail = max(0, data.count - 65_557)..<data.count
+        guard let eocdOffset = data.range(of: Data([0x50, 0x4b, 0x05, 0x06]), options: .backwards, in: tail)?.lowerBound,
+              eocdOffset + 22 <= data.count, data.uint32LE(at: eocdOffset + 4) == 0 else {
             throw AppServiceError.invalidResponse
         }
         let centralDirectorySize = Int(data.uint32LE(at: eocdOffset + 12))
         let centralDirectoryOffset = Int(data.uint32LE(at: eocdOffset + 16))
-        let centralDirectoryEnd = min(centralDirectoryOffset + centralDirectorySize, data.count)
+        let centralDirectoryEnd = centralDirectoryOffset + centralDirectorySize
+        guard centralDirectoryEnd <= eocdOffset, centralDirectorySize <= 32 * 1024 * 1024 else {
+            throw AppServiceError.invalidResponse
+        }
         var offset = centralDirectoryOffset
         var entries: [String: ZIPEntry] = [:]
 
-        while offset + 46 <= centralDirectoryEnd && data.uint32LE(at: offset) == 0x02014b50 {
+        for _ in 0..<Int(data.uint16LE(at: eocdOffset + 10)) {
+            guard offset + 46 <= centralDirectoryEnd, data.uint32LE(at: offset) == 0x02014b50 else {
+                throw AppServiceError.invalidResponse
+            }
             let method = Int(data.uint16LE(at: offset + 10))
             let compressedSize = Int(data.uint32LE(at: offset + 20))
             let uncompressedSize = Int(data.uint32LE(at: offset + 24))
@@ -427,10 +565,17 @@ struct ZIPArchive {
             let localHeaderOffset = Int(data.uint32LE(at: offset + 42))
             let nameStart = offset + 46
             let nameEnd = nameStart + nameLength
-            guard nameEnd <= data.count else { break }
-            let name = String(decoding: data[nameStart..<nameEnd], as: UTF8.self)
+            guard nameLength <= 4096, nameEnd + extraLength + commentLength <= centralDirectoryEnd,
+                  localHeaderOffset + 30 <= centralDirectoryOffset else { throw AppServiceError.invalidResponse }
+            let bytes = data[nameStart..<nameEnd]
+            let name = String(bytes: bytes, encoding: .utf8)
+                ?? String(bytes: bytes, encoding: .init(rawValue: CFStringConvertEncodingToNSStringEncoding(
+                    CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue))))
+                ?? String(decoding: bytes, as: UTF8.self)
             entries[name] = ZIPEntry(
-                name: name,
+                flags: data.uint16LE(at: offset + 8),
+                checksum: data.uint32LE(at: offset + 16),
+                directoryOffset: centralDirectoryOffset,
                 method: method,
                 compressedSize: compressedSize,
                 uncompressedSize: uncompressedSize,
@@ -443,8 +588,10 @@ struct ZIPArchive {
     }
 }
 
-private struct ZIPEntry {
-    var name: String
+private struct ZIPEntry: Sendable {
+    var flags: UInt16
+    var checksum: UInt32
+    var directoryOffset: Int
     var method: Int
     var compressedSize: Int
     var uncompressedSize: Int
@@ -452,29 +599,39 @@ private struct ZIPEntry {
 
     func extract(from archive: Data) throws -> Data {
         let local = localHeaderOffset
-        guard archive.uint32LE(at: local) == 0x04034b50 else {
+        guard archive.uint32LE(at: local) == 0x04034b50,
+              flags & 1 == 0, archive.uint16LE(at: local + 6) & 1 == 0,
+              Int(archive.uint16LE(at: local + 8)) == method,
+              compressedSize <= 64 * 1024 * 1024, uncompressedSize <= 64 * 1024 * 1024 else {
             throw AppServiceError.invalidResponse
         }
         let nameLength = Int(archive.uint16LE(at: local + 26))
         let extraLength = Int(archive.uint16LE(at: local + 28))
         let dataStart = local + 30 + nameLength + extraLength
         let dataEnd = dataStart + compressedSize
-        guard dataEnd <= archive.count else {
+        guard dataEnd <= directoryOffset else {
             throw AppServiceError.invalidResponse
         }
         let compressed = Data(archive[dataStart..<dataEnd])
+        let result: Data
         switch method {
         case 0:
-            return compressed
+            result = compressed
         case 8:
-            return try inflate(compressed)
+            result = try inflate(compressed)
         default:
             throw AppServiceError.unsupportedFileType("ZIP compression method \(method)")
         }
+        guard result.count == uncompressedSize,
+              result.withUnsafeBytes({ crc32(0, $0.bindMemory(to: UInt8.self).baseAddress, UInt32(result.count)) }) == checksum
+        else { throw AppServiceError.invalidResponse }
+        return result
     }
 
     private func inflate(_ compressed: Data) throws -> Data {
-        let outputCapacity = max(uncompressedSize, 1)
+        guard !compressed.isEmpty else { throw AppServiceError.invalidResponse }
+        // One extra byte distinguishes a complete stream from a truncated output buffer.
+        let outputCapacity = uncompressedSize + 1
         var output = Data(count: outputCapacity)
         let decodedCount = output.withUnsafeMutableBytes { outputBuffer in
             compressed.withUnsafeBytes { inputBuffer in

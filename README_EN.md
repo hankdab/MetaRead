@@ -29,11 +29,11 @@
   <img src="docs/screenshots/v0.2.2/mac/02-Reader.png" width="49%" alt="Side-by-side reading on Mac" />
 </p>
 
-The Mac App Store build runs in a sandbox. To copy books from the standalone Mac app, quit that app, open Settings → Backup → 从旧版 Mac 迁入图书 and choose `~/Library/Application Support/NovelReaderApp`. This adds local TXT, EPUB and PDF books with their reading progress and skips duplicate IDs and PDFs with missing originals. Your old library stays intact. Add network books, servers, credentials and custom fonts separately. The standalone app continues to use the original library.
+The Mac App Store build runs in a sandbox. To copy books from the standalone Mac app, quit that app, open Settings → Backup → 从旧版 Mac 迁入图书 and choose `~/Library/Application Support/NovelReaderApp`. This adds local TXT, EPUB, PDF and comic books with their reading progress and skips duplicate IDs and any PDFs or comics with missing originals. Your old library stays intact. Add network books, servers, credentials and custom fonts separately. The standalone app continues to use the original library.
 
 For the store variant only, pass `-xcconfig Config/MacAppStore.xcconfig` to the NovelReader-macOS scheme. This build requests permission before sending selected text to each provider. You can revoke permission in Settings. [Privacy information in Chinese](./PRIVACY.md)
 
-**MetaRead (元阅)** derives each book's spine from its cover. Tap a cover or the book icon to resume reading. The icon fills with white as you read. The native iPhone, iPad and Mac apps support local TXT, EPUB and PDF files, [Legado Reader Server](https://github.com/hectorqin/reader), WebDAV and configurable book sources. Apple TV has its own server client.
+**MetaRead (元阅)** derives each book's spine from its cover. Tap a cover or the book icon to resume reading. The icon fills with white as you read. The native iPhone, iPad and Mac apps support local TXT, EPUB, PDF, CBZ and image ZIP files, [Legado Reader Server](https://github.com/hectorqin/reader), WebDAV and configurable book sources. Apple TV has its own server client.
 
 The [Android](./Android/YuanYueAndroid/README.md) and [HarmonyOS](./HarmonyOS/YuanYueHarmony/README.md) phone apps share an [offline reader](./MobileReader/README.md) for TXT and EPUB files. Each device keeps its own reading progress. You can configure your own server in a separate view.
 
@@ -88,11 +88,30 @@ Hold an equation in the original or bilingual view to preview the selected regio
 
 OpenAI, DeepSeek, Ollama and Strata are available in assistant settings. Use the Ollama default http://127.0.0.1:11434/v1 on the same computer, or the Strata Terminal address, typically http://127.0.0.1:8080/v1. On a phone, use the authorized computer’s private IPv4 or .local address and port. LAN HTTP exposes request contents and cannot carry an API key. Use trusted HTTPS for authenticated LAN access. Save the address, then load available models from /v1/models or enter a model ID manually. Local inference uses /v1/chat/completions. Choose a vision model to send crops. Keys are separate for each provider and endpoint. Local selections offer translation and explanation without web search or automatic cloud fallback. Verify the server itself runs locally.
 
+## Manga and webtoons (Apple development builds)
+
+<p align="center">
+  <img src="docs/screenshots/v0.2.3/duo.png" width="32%" alt="A full page on the Duo cover display" />
+  <img src="docs/screenshots/v0.2.3/spread.png" width="62%" alt="Right-to-left spread with page two on the right" />
+</p>
+
+<p align="center"><em>The Paper Boat, an original sample shown in the Duo and iPad simulators.</em></p>
+
+Comics and PDFs use the full width of the Duo cover display. Tap the center to show floating controls without changing the page scale.
+
+Tap **+** on the shelf to import a CBZ or image ZIP file. You can also import from WebDAV. The first image becomes the cover. Folders and filenames sort numerically, so 2 comes before 10.
+
+- Tap the center, then tap **左起** to switch to right-to-left reading. Swipe right to advance in this mode. Wide displays show the cover alone, then pairs in reading order. Use **单页** for one page at a time. Double-tap or pinch to zoom, then drag to pan.
+- Tap **滚动** for a continuous vertical strip or **翻页** to switch back. A first image taller than 2.6 times its width starts in strip mode. Each book remembers its view, direction, spread preference and position within the image.
+- Use **目录** for thumbnails or **进度** to seek. On Mac, use the arrow keys or a trackpad to turn pages.
+
+Ordinary single-volume ZIP archives can contain JPEG, PNG, WebP, HEIC, HEIF, GIF (first frame) and BMP files. Split images larger than 32 MiB or 64 megapixels into numbered segments. Encrypted archives, ZIP64, CBR and RAR are unsupported.
+
 ## Apple platform features
 
 - **Immersive Reading** — Adjustable font size, line height, paragraph spacing, bold weight, and multiple themes
 - **Reader Server Sync** — Connect to a Legado server to auto-sync your bookshelf
-- **Local Import** — TXT files with smart chapter splitting, basic EPUB parsing
+- **Local Import** — TXT files with smart chapter splitting, EPUB, PDF and image archives
 - **Book Sources** — Configurable rules with CSS selectors, XPath, JSONPath, and JavaScript
 - **NAS Browsing** — WebDAV file browser with Bonjour/mDNS discovery
 - **Background Downloads** — Chapter-level caching for offline reading, survives app restart
@@ -119,7 +138,8 @@ cd MetaRead
 swift build
 swift test
 
-# Or open in Xcode
+# Regenerate the project with XcodeGen before opening it
+bash scripts/generate-xcode.sh
 open NovelReader.xcodeproj
 ```
 

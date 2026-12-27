@@ -90,12 +90,22 @@ struct ReaderOverlayViews: View {
     var hasCatalog = true
     var chapterFraction: (() -> Double)?
     var bilingualPDF: (() -> Void)?
+    var comic: ComicReading?
+    var comicProgress: Double?
+    var toggleSpread: (() -> Void)?
     @State private var preview: Int?
 
     private var unit: String { isPDF ? "页" : "章" }
     private var target: Int { min(max(0, preview ?? index), max(0, count - 1)) }
     private var position: String { count > 0 ? "第 \(target + 1) / \(count) \(unit)" : "暂无\(unit)" }
     private var percentage: String {
+        if let comicProgress, target == index {
+            return comicProgress.formatted(.percent.precision(.fractionLength(0)))
+        }
+        if comic?.mode == .scroll {
+            return ReaderProgressDisplay.fraction(index: target, count: count, chapterFraction: 0)
+                .formatted(.percent.precision(.fractionLength(0)))
+        }
         let inside = isPDF ? nil : (target == index ? (chapterFraction?() ?? 0) : 0)
         return ReaderProgressDisplay.fraction(index: target, count: count, chapterFraction: inside)
             .formatted(.percent.precision(.fractionLength(0)))
@@ -146,7 +156,20 @@ struct ReaderOverlayViews: View {
             tool(mode == .paged ? "滚动" : "翻页", mode == .paged ? "scroll" : "book.pages", action: toggleMode)
                 .accessibilityLabel(mode == .paged ? "切换到上下滚动" : "切换到翻页阅读")
                 .accessibilityValue(mode.title)
-            tool("排版", "textformat.size", action: style)
+            if let comic {
+                if mode == .paged {
+                    tool(comic.rightToLeft ? "右起" : "左起",
+                         comic.rightToLeft ? "arrow.left" : "arrow.right", action: style)
+                        .accessibilityLabel(comic.rightToLeft ? "切换为从左向右翻页" : "切换为从右向左翻页")
+                        .help(comic.rightToLeft ? "切换为从左向右翻页" : "切换为从右向左翻页")
+                    if let toggleSpread {
+                        tool(comic.doublePage ? "单页" : "双页",
+                             comic.doublePage ? "rectangle.portrait" : "book", action: toggleSpread)
+                    }
+                }
+            } else {
+                tool("排版", "textformat.size", action: style)
+            }
             if cache != nil || download != nil {
                 tool("缓存", "arrow.down.to.line") { showsCacheMenu.wrappedValue = true }
                     .confirmationDialog("缓存与下载", isPresented: showsCacheMenu) {

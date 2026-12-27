@@ -73,28 +73,49 @@ struct LibraryCache {
         return rootURL.appending(path: safeName)
     }
 
-    func importDestination(for url: URL) throws -> URL {
-        // A book keeps this URL for its lifetime, including PDF page rendering.
+    fileprivate func storeImport(for url: URL, write: (URL) throws -> Void) throws -> URL {
+        // Page readers open the original cached file again, even after the app restarts.
+        let name = url.lastPathComponent
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\0") else {
+            throw AppServiceError.invalidResponse
+        }
         let directory = rootURL.appending(path: UUID().uuidString, directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        return directory.appending(path: url.lastPathComponent)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        let destination = directory.appending(component: name)
+        do {
+            try write(destination)
+            return destination
+        } catch {
+            try? FileManager.default.removeItem(at: directory)
+            throw error
+        }
+    }
+
+    /// Only for a fresh import that failed to parse, never for a user-selected URL.
+    func discardFailedImport(_ copy: URL) {
+        let folder = copy.standardizedFileURL.deletingLastPathComponent()
+        guard copy.isFileURL, UUID(uuidString: folder.lastPathComponent) != nil,
+              folder.deletingLastPathComponent().path == rootURL.standardizedFileURL.path else { return }
+        try? FileManager.default.removeItem(at: folder)
     }
 
     func copyLocalFile(_ url: URL) throws -> URL {
-        let destination = try importDestination(for: url)
-        var coordinationError: NSError?
-        var copyError: Error?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
-            do {
-                try FileManager.default.copyItem(at: coordinatedURL, to: destination)
-            } catch {
-                copyError = error
+        try storeImport(for: url) { destination in
+            var coordinationError: NSError?
+            var copyError: Error?
+            let coordinator = NSFileCoordinator(filePresenter: nil)
+            coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+                do {
+                    guard try coordinatedURL.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
+                    else { throw AppServiceError.unsupportedFileType("文件夹") }
+                    try FileManager.default.copyItem(at: coordinatedURL, to: destination)
+                } catch {
+                    copyError = error
+                }
             }
+            if let copyError { throw copyError }
+            if let coordinationError { throw coordinationError }
         }
-        if let copyError { throw copyError }
-        if let coordinationError { throw coordinationError }
-        return destination
     }
 }
 
@@ -1063,15 +1084,13 @@ struct WebDAVClient {
             let request = Self.authorizedRequest(url: item.url, connection: connection, method: "GET")
             let (temporaryURL, response) = try await URLSession.shared.download(for: request)
             try Self.validate(response)
-            let destination = try cache.importDestination(for: item.url)
-            try FileManager.default.moveItem(at: temporaryURL, to: destination)
-            return destination
+            return try cache.storeImport(for: item.url) { destination in
+                try FileManager.default.moveItem(at: temporaryURL, to: destination)
+            }
         }
 
         if item.url.isFileURL {
-            let destination = try cache.importDestination(for: item.url)
-            try FileManager.default.copyItem(at: item.url, to: destination)
-            return destination
+            return try cache.copyLocalFile(item.url)
         }
 
         throw AppServiceError.invalidResponse
